@@ -75,6 +75,19 @@ def detect_content_type(data: bytes) -> str | None:
     return None
 
 
+def compute_signed_expiry(ttl_seconds: int, *, bucket_seconds: int = 0) -> int:
+    """Compute a signature expiry epoch, optionally quantized to stable buckets.
+
+    Quantizing download expirations to coarse buckets (e.g., 300s inside a 900s TTL)
+    keeps pre-signed URLs byte-identical across high-frequency UI polling while staying
+    safely within the TTL window, eliminating spurious image reloads and UI flicker.
+    """
+    now = int(time.time())
+    if bucket_seconds > 0:
+        return (now // bucket_seconds) * bucket_seconds + ttl_seconds
+    return now + ttl_seconds
+
+
 def make_storage_signature(action: str, file_key: str, expires: int, secret_key: str) -> str:
     """Generate HMAC SHA-256 signature for signed URL authorization."""
     message = f"{action}:{file_key}:{expires}".encode()

@@ -256,8 +256,8 @@ WHERE id = :pharmacy_id;
 ### 8.1 Net Revenue
 $$\text{Net Revenue} = \sum_{j=1}^J \max\left(0.0, \text{orders.total\_amount}_j - \text{orders.refund\_amount}_j\right)$$
 * **Eligibility Filter (`revenue_order_filter`)**:
-  $$\text{orders.state} \in \{\text{PREPARING}, \text{READY\_FOR\_PICKUP}, \text{COMPLETED}\}$$
-  Cancelled, declined, or uncollected orders are strictly excluded ($0.00$).
+  $$\text{orders.state} \in \{\text{COMPLETED}, \text{RESOLVED}\} \;\lor\; \left(\text{orders.state} \in \{\text{PREPARING}, \text{READY\_FOR\_PICKUP}, \text{ISSUE\_REPORTED}\} \land \text{orders.is\_paid} = \text{True}\right)$$
+  Unpaid in-flight Cash (`PAY_AT_COUNTER`) orders sit in `pendingRevenueTodayLKR` until paid (`is_paid = True`) or picked up (`COMPLETED`). Cancelled, declined, or uncollected orders are strictly excluded (\$0.00).
 
 ### 8.2 Gross Merchandise Value (GMV)
 $$\text{GMV} = \sum_{j=1}^J \max(\text{orders.total\_mrp}_j, \text{orders.total\_amount}_j)$$
@@ -666,3 +666,32 @@ MediPick microservices run on containerized serverless infrastructure (GCP Cloud
 | **AI Rate Limit Token Bucket** | $20\text{ requests}/\text{min}$ per customer | `customer-backend/app/api/v1/endpoints/prescriptions.py` |
 | **Cloud Run Scale Bounds** | $\text{min}=0,\ \text{max}=5\text{ instances}$ | `medipick-iac/cloud_run.tf` |
 | **Audit Log Retain** | Statutory 5-Year NMRA compliance | `medipick-common/docs/METRICS_AND_CALCULATIONS.md` |
+
+---
+
+## 15. Store Pause (`Accepting Orders = No`), Item Pause (`Paused` / `Out of Stock`) & Analytics Filters `[SHARED]`
+
+### 15.1 Accepting Orders Toggle (`pharmacies.is_open` via `PATCH /pharmacy/online`)
+* **Permission & Statutory Guard**: Requires `canManageStaff` OR `canReviewRx`. Re-enabling (`is_open = True`) is rejected with `403 NMRA_LICENSE_REQUIRED` if `pharmacies.status != APPROVED`.
+* **Customer App & Backend Effect**:
+  * Storefront badges switch to **`Closed`** / red dot (`HomeScreen`, `BrowseOTCScreen`, `FavoritesScreen`); `SelectPharmacyScreen` dims the row (`opacity: 0.6`) and disables selection; `BrowseOTCScreen` disables `Attach Prescription`, blocks Reorder, and swaps `Add Item to Cart` for **`Pharmacy is Closed`**.
+  * `POST /orders` and `POST /orders/{id}/reorder` reject with **`409 PHARMACY_OFFLINE`**.
+* **SLA & In-Flight Order Effect (Critical)**:
+  * **Does NOT freeze active SLA clocks:** Orders already in `WAITING_PHARMACY_CONFIRMATION` or `PRESCRIPTION_VALIDATION` keep their 15-minute `sla_pharmacy_review_deadline` running (`URGENT` triggers at $< 5\text{m}$ remaining) and `avgQuoteTurnaroundMinutes` keeps accruing.
+  * **Existing orders can still complete:** Pharmacists can issue quotes (`send_quote`), customers can confirm/pay (`quote_service.accept` does not check `is_open`), counter staff can verify 6-digit Pickup PINs, and Socket.IO consultation chat remains active.
+
+### 15.2 Inventory Item Store Status (`Live` vs. `Paused` vs. `Out of Stock`)
+* **Inventory Filter Rules (`InventoryView.tsx` & `inventory_service.py`)**:
+  * `Live`: `isAvailable !== false && stockCount > 0` (`Live` green pulsing pill).
+  * `Low Stock`: `stockCount <= minAlertThreshold` (default `20`). `low_stock_count()` **counts BOTH Live and Paused/Out-of-Stock items**.
+  * `Paused`: `isAvailable === false || stockCount === 0` (renders **`Paused`** when manually paused, or **`Out of Stock`** when `stockCount == 0`; both appear under the `Paused` tab).
+* **Customer App & Quote Effect**:
+  * `medicine_service._resolve_batch` sets `inStock = (stock_quantity > 0) && (not is_paused) && (expiry_date is None or >= today_local)` in `LOCAL_TZ` (`UTC+05:30`). Customer UI shows **`Out of Stock`** / **`Currently Unavailable`** and disables adding to cart.
+  * Saved cart checkout fails in `stock_service.is_item_available` (`"{name} (currently unavailable)"`); Pharmacist Quote Modal fails with `409 ITEM_PAUSED` (or `409 ITEM_EXPIRED` / `409 INSUFFICIENT_STOCK`).
+
+### 15.3 Analytics Date Filters, Scopes & Comparison Modes (`StatsView` + `stats_service.py`)
+* **Local Period Windows (`LOCAL_TZ = UTC+05:30`)**: `Today` (`today 00:00..+1d`, hourly/2h-3h buckets aligned to `weekly_hours`), `Last 7 Days` (`today-6d..+1d`, 7 daily bars), `This Month` (`1st..next 1st`, daily wave + weekly capsules `W1` Days 1–7, `W2` 8–14, `W3` 15–21, `W4` 22–28, `W5` 29–31 hidden if 0), `This Year` (`Jan 1..Jan 1`, 12 monthly bars).
+* **Scope Toggle**: Discrete intervals vs. **`Cumulative`** running sum (`(pt.value / prevRunningTotal) * 100` incremental delta).
+* **`Compare` / `Store SLA Targets` Dropdown**: Compares against `No Comparison`, `previousPeriod` (`vs. Yesterday` / `Prior 7 Days` / `Last Month` / `Prior Year`), `lastYear` (same calendar window 1 year prior), or `vs. Target SLA` (`Quote Acceptance 80.0%`, `Quote Turnaround 4.5 mins`, `Bench Prep 20.0 mins`, `On-Time >= 95.0%` — financial variance rows intentionally display `—`).
+* **Wave Chart Note**: In `PatientScoresChart` (Dispensary Trajectory), spline height scales $0 \dots 95$ ($0$ for zero-revenue slots; $\operatorname{clamp}(12..95, \operatorname{round}((v/\max v)\times 85 + 7))$ for positive slots); the local `All Intervals` dropdown and `Export Vector (.SVG)` menu item are currently display-only UI states, with data slicing controlled by the top `Period` buttons.
+

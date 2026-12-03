@@ -134,6 +134,13 @@ export type AdminRole =
   | 'FINANCE_AUDITOR'
   | 'CUSTOMER_SUPPORT_LEAD';
 
+export interface OtpRequestResponse {
+  message: string;
+  expiresIn: number;
+  retryAfterSeconds: number;
+  smsSent: boolean;
+}
+
 export interface ApiResponse<T> {
   success: boolean;
   message?: string;

@@ -57,6 +57,7 @@ All JWT tokens emitted by MediPick adhere to this canonical claims structure:
 
 ## 3. Session Revocation & Lockout Rules
 
-1. **Consecutive Failed OTP Lockout:** 5 consecutive failed OTP attempts locks the phone number for **15 minutes**.
-2. **Server-Side Token Revocation:** When a staff member logs out or is deactivated, all active refresh tokens are revoked immediately in the database.
-3. **Multi-Tenancy Guard:** Requests to `/pharmacy/*` verify that the authenticated staff's `pharmacy_id` matches the accessed resource.
+1. **Consecutive Failed OTP Lockout:** 5 consecutive failed OTP attempts burns the current OTP; 5 strikes locks the account for **1 hour** (`LOCKOUT_HOURS`).
+2. **Idempotent OTP Cooldown & Resend Synchronization:** Calling `POST /api/v1/auth/otp/request` while an active, unburned OTP is still inside its **30-second** resend cooldown (`OTP_RESEND_COOLDOWN_SECONDS`) reuses the active OTP without sending a duplicate SMS (`smsSent: false`) and returns the server-authoritative `retryAfterSeconds` and `expiresIn` so navigating back to the login screen and continuing resumes the OTP screen countdown cleanly. Explicit calls to `POST /api/v1/auth/otp/resend` during cooldown continue to enforce `429 OTP_RATE_LIMITED`.
+3. **Server-Side Token Revocation:** When a staff member logs out or is deactivated, all active refresh tokens are revoked immediately in the database.
+4. **Multi-Tenancy Guard:** Requests to `/pharmacy/*` verify that the authenticated staff's `pharmacy_id` matches the accessed resource.

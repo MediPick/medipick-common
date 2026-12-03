@@ -12,6 +12,13 @@ import uuid
 # purpose/<user uuid>/<random hex> — strict so a key can never escape UPLOAD_DIR.
 _FILE_KEY_RE = re.compile(r"^[a-z_]+/[0-9a-f-]{36}/[0-9a-f]{32}$")
 
+# ── Infrastructure Cost Protection & DoS Guardrails ───────────────────────────
+MAX_UPLOAD_BYTES: int = 10 * 1024 * 1024      # 10 MB hard payload ceiling (prevents RAM saturation)
+MAX_IMAGE_PIXELS: int = 25_000_000             # 25 Megapixels (prevents Decompression Bomb DoS)
+MAX_PRESCRIPTION_PAGES: int = 5                # Max prescription pages per order (prevents page flooding)
+PRESIGNED_URL_TTL_SECONDS: int = 900           # 15-minute temporary presigned URL expiration
+CLARITY_THRESHOLD_SCORE: int = 50              # Fail-fast clarity threshold (skips expensive YOLO inference)
+
 ALLOWED_CONTENT_TYPES: set[str] = {
     "image/jpeg",
     "image/png",
@@ -66,6 +73,19 @@ def detect_content_type(data: bytes) -> str | None:
         if brand in (b"heic", b"heix", b"heim", b"heis", b"mif1", b"msf1"):
             return "image/heic"
     return None
+
+
+def compute_signed_expiry(ttl_seconds: int, *, bucket_seconds: int = 0) -> int:
+    """Compute a signature expiry epoch, optionally quantized to stable buckets.
+
+    Quantizing download expirations to coarse buckets (e.g., 300s inside a 900s TTL)
+    keeps pre-signed URLs byte-identical across high-frequency UI polling while staying
+    safely within the TTL window, eliminating spurious image reloads and UI flicker.
+    """
+    now = int(time.time())
+    if bucket_seconds > 0:
+        return (now // bucket_seconds) * bucket_seconds + ttl_seconds
+    return now + ttl_seconds
 
 
 def make_storage_signature(action: str, file_key: str, expires: int, secret_key: str) -> str:
