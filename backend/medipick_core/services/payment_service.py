@@ -146,6 +146,14 @@ class PaymentService:
                     f"Payment of LKR {txn.amount:.2f} for order {order.order_number} was received.",
                     order_id=order.id,
                 )
+                await notification_service.notify_pharmacy_staff(
+                    db,
+                    order.pharmacy_id,
+                    NotificationType.PAYMENT_CONFIRMED,
+                    f"Online payment received: {order.order_number}",
+                    f"Stripe confirmed LKR {txn.amount:.2f} for order {order.order_number}.",
+                    order_id=order.id,
+                )
         elif event.type == "payment_intent.payment_failed":
             txn.status = PaymentStatus.FAILED
             txn.error_code = event.data.get("errorCode")

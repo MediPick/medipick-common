@@ -152,3 +152,46 @@ export interface ApiResponse<T> {
     totalPages: number;
   };
 }
+
+export type NotificationType =
+  | 'ORDER_STATUS_CHANGED'
+  | 'QUOTE_RECEIVED'
+  | 'PICKUP_READY'
+  | 'ORDER_CANCELLED'
+  | 'PRESCRIPTION_APPROVED'
+  | 'PRESCRIPTION_REJECTED'
+  | 'PAYMENT_CONFIRMED'
+  | 'PAYMENT_SUCCESSFUL'
+  | 'ISSUE_RESOLVED'
+  | 'SYSTEM'
+  | 'NEW_ORDER_RECEIVED'
+  | 'QUOTE_ACCEPTED'
+  | 'QUOTE_DECLINED'
+  | 'PICKUP_EXTENSION_REQUEST'
+  | 'LOW_STOCK_ALERT'
+  | 'ISSUE_REPORTED'
+  | 'PRODUCT_REQUEST_UPDATE'
+  | 'COMPLIANCE_ALERT'
+  | 'PAYMENT_SETTLEMENT';
+
+export type NotificationCategory =
+  | 'orders'
+  | 'inventory'
+  | 'patients'
+  | 'compliance'
+  | 'financials'
+  | 'system';
+
+export interface NotificationItem {
+  id: string;
+  type: NotificationType;
+  category?: NotificationCategory;
+  title: string;
+  body: string;
+  orderId?: string | null;
+  prescriptionId?: string | null;
+  targetTab?: string | null;
+  targetSubTab?: string | null;
+  read: boolean;
+  createdAt: string;
+}

@@ -11,6 +11,7 @@ from datetime import timedelta
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from medipick_core import rbac
 from medipick_core.exceptions import MediPickException
 from medipick_core.models.customer import Customer
 from medipick_core.models.notification import NotificationType
@@ -126,6 +127,31 @@ class OrderFSM:
             await notification_service.notify_customer(
                 db, order.customer_id, ntype, title, text, order_id=order.id,
             )
+
+        pharmacy_id = getattr(order, "pharmacy_id", None)
+        if notify and pharmacy_id is not None:
+            order_no = getattr(order, "order_number", str(order.id))
+            if new_state == OrderState.READY_FOR_PICKUP:
+                await notification_service.notify_pharmacy_staff(
+                    db,
+                    pharmacy_id,
+                    NotificationType.PICKUP_READY,
+                    f"Order {order_no} ready for counter",
+                    "Packaged and ready for customer pickup PIN verification.",
+                    order_id=order.id,
+                    required_permissions=(),
+                    allowed_roles=(rbac.CASHIER,),
+                )
+            elif new_state == OrderState.CANCELLED:
+                reason_suffix = f" ({reason})" if reason else ""
+                await notification_service.notify_pharmacy_staff(
+                    db,
+                    pharmacy_id,
+                    NotificationType.ORDER_CANCELLED,
+                    f"Order {order_no} cancelled",
+                    f"Order was cancelled{reason_suffix}. Reserved stock was released.",
+                    order_id=order.id,
+                )
 
     async def cancel_by_customer(self, db: AsyncSession, order: Order, customer: Customer) -> int:
         if order.state in TERMINAL_STATES or order.state not in (
