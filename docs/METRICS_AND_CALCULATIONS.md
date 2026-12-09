@@ -695,3 +695,34 @@ MediPick microservices run on containerized serverless infrastructure (GCP Cloud
 * **`Compare` / `Store SLA Targets` Dropdown**: Compares against `No Comparison`, `previousPeriod` (`vs. Yesterday` / `Prior 7 Days` / `Last Month` / `Prior Year`), `lastYear` (same calendar window 1 year prior), or `vs. Target SLA` (`Quote Acceptance 80.0%`, `Quote Turnaround 4.5 mins`, `Bench Prep 20.0 mins`, `On-Time >= 95.0%` — financial variance rows intentionally display `—`).
 * **Wave Chart Note**: In `PatientScoresChart` (Dispensary Trajectory), spline height scales $0 \dots 95$ ($0$ for zero-revenue slots; $\operatorname{clamp}(12..95, \operatorname{round}((v/\max v)\times 85 + 7))$ for positive slots); the local `All Intervals` dropdown and `Export Vector (.SVG)` menu item are currently display-only UI states, with data slicing controlled by the top `Period` buttons.
 
+## 16. Pharmacy Navigation Badge Counts `[PHARMACY]`
+
+`GET /dashboard/summary` returns active-branch action counts filtered by the staff member's existing permission flags. These counts are refreshed with the existing dashboard poll and are distinct from the notification bell's unread notification-row count.
+
+| Module / badge | Count definition |
+| :--- | :--- |
+| Dashboard | Pharmacy-review orders + packing orders + unread customer chat messages + open/under-review disputes + unanswered reviews + low-stock items + catalog requests with `action_required` status + rejected compliance documents + support tickets with `open` or `in_progress` status. |
+| Patient Care → Consultations | Customer-authored chat messages with `is_read = false`; a staff notification is created only when the conversation enters a new unread-message streak. |
+| Patient Care → Disputes & Claims | Issues in `OPEN` or `UNDER_REVIEW` for an order belonging to the active pharmacy. |
+| Patient Care → Patient Reviews | Ratings without a pharmacy reply. |
+| Inventory → Stock Menu | For staff with `canManageInventory`, inventory items at or below their configured low-stock threshold, using the existing `low_stock_count()` rule. |
+| Inventory → Catalog Requests | Requests in `action_required` status only; pending, rejected and approved requests do not increment this badge. |
+| Compliance → NMRA License & Custody | For staff with `canManageStaff`, documents with `rejected` status that require a re-upload. No expiry threshold is inferred because compliance documents do not store expiry dates. |
+| Platform Support | Pharmacy tickets in `open` or `in_progress` status. |
+
+The Patient Care and Inventory parent badges sum their corresponding subtabs. Staff Active remains a status label; Analytics and Store Profile have no badge without a defined action state.
+
+
+
+---
+
+## Governance Thresholds & Standards (Migration `0005`)
+
+| Domain | Standard Threshold / Rule | Enforcement Location |
+| :--- | :--- | :--- |
+| **Complaint Filing Window** | Within **48 hours** of `order.completed_at` (max 1 complaint per order) | `medipick-customer-backend/app/services/issue_service.py` |
+| **Complaint Escalation Gate** | Escalation locked during pharmacy's **24-hour** initial response SLA (`OPEN`/`UNDER_REVIEW` < 24h) and for 100% full-refunded orders; unlocked after 24h SLA breach, pharmacy rejection (`REJECTED`), or declined proposal (`CUSTOMER_DECLINED`) within **7 days** (max 1 in-place escalation per issue) | `medipick-customer-backend/app/services/issue_service.py`, `medipick-pharmacy-backend/app/services/engagement_service.py` |
+| **Settlement Bank Change Security** | Mandatory passbook proof on identity change, **3 Sri Lankan business-day** payout security hold, **24-hour** cooldown between edits, and max **2 changes per rolling 30 days (`720h`)** (`2nd` flagged for scrutiny, `3rd` blocked with `429`) | `medipick-pharmacy-backend/app/config.py`, `app/services/bank_security.py` |
+| **Prescription Media Retention** | **30-day** retention after completion/closure, 15-minute signed URL TTL, plus customer-initiated early media purge (`DELETE /prescriptions/{id}/media`) once linked orders are terminal | `medipick-customer-backend/app/services/prescription_service.py` |
+| **Review Edit Window** | Editable once within **7 days** of submission, only before a pharmacy reply is posted (atomic `rating_total` delta update) | `medipick-customer-backend/app/services/order_service.py` |
+| **Asynchronous Support & Notices** | Customer Help Centre (`customer_support_tickets` + `customer_support_messages`), Pharmacy threaded support (`pharmacy_support_messages`), and read-only `platform_announcements` (`ALL`/`CUSTOMER`/`PHARMACY`) | `medipick_core/models/support_governance.py`, `GET /notifications/announcements` |

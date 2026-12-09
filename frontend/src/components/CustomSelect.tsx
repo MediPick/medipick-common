@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Check } from 'lucide-react';
+import { ChevronDown, Check, Search } from 'lucide-react';
 
 export interface CustomSelectOption {
   value: string;
@@ -18,11 +18,22 @@ export interface CustomSelectProps {
   label?: string;
   placeholder?: string;
   disabled?: boolean;
+  searchable?: boolean;
+  searchMatch?: 'contains' | 'prefix';
+  searchPlaceholder?: string;
   className?: string;
   buttonClassName?: string;
   dropUp?: boolean;
+  forceDropDown?: boolean;
   size?: 'sm' | 'md';
 }
+
+const getApproxMenuHeight = (optionCount: number, searchable: boolean) => {
+  const optionHeight = Math.min(optionCount, 6) * 42;
+  return searchable
+    ? Math.min(312, Math.max(156, optionHeight + 56))
+    : Math.min(260, Math.max(120, optionHeight + 16));
+};
 
 export const CustomSelect: React.FC<CustomSelectProps> = ({
   value,
@@ -31,19 +42,38 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   label,
   placeholder = 'Select option...',
   disabled = false,
+  searchable = false,
+  searchMatch = 'contains',
+  searchPlaceholder = 'Search options...',
   className = '',
   buttonClassName = '',
   dropUp = false,
+  forceDropDown = false,
   size = 'md',
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [popoverCoords, setPopoverCoords] = useState<{ top: number; left: number; width: number } | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [popoverCoords, setPopoverCoords] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const selectedOption = options.find((o) => o.value === value);
+  const searchTerm = searchQuery.trim().toLocaleLowerCase();
+  const visibleOptions = searchable && searchTerm
+    ? options.filter((option) => {
+        const label = option.label.toLocaleLowerCase();
+        return searchMatch === 'prefix'
+          ? label.startsWith(searchTerm)
+          : `${label} ${option.description ?? ''}`.toLocaleLowerCase().includes(searchTerm);
+      })
+    : options;
 
   useEffect(() => {
     setMounted(true);
@@ -52,13 +82,16 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   const calculatePosition = useCallback(() => {
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
-    const approxMenuHeight = Math.min(260, Math.max(120, options.length * 42 + 16));
+    const approxMenuHeight = getApproxMenuHeight(options.length, searchable);
     const spaceBelow = window.innerHeight - rect.bottom;
-    const showAbove = dropUp || (spaceBelow < approxMenuHeight && rect.top > approxMenuHeight);
+    const showAbove = dropUp || (!forceDropDown && spaceBelow < approxMenuHeight && rect.top > approxMenuHeight);
 
     const top = showAbove
       ? Math.max(8, rect.top - approxMenuHeight - 6)
-      : Math.min(window.innerHeight - approxMenuHeight - 8, rect.bottom + 6);
+      : forceDropDown
+        ? rect.bottom + 6
+        : Math.min(window.innerHeight - approxMenuHeight - 8, rect.bottom + 6);
+    const maxHeight = Math.max(0, Math.min(approxMenuHeight, window.innerHeight - top - 8));
 
     const minWidth = Math.max(rect.width, 220);
     const left = Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8));
@@ -67,12 +100,20 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       top,
       left,
       width: rect.width,
+      maxHeight,
     });
-  }, [dropUp, options.length]);
+  }, [dropUp, forceDropDown, options.length, searchable]);
 
   const toggleDropdown = () => {
     if (disabled) return;
     if (!isOpen) {
+      if (forceDropDown && containerRef.current) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const approxMenuHeight = getApproxMenuHeight(options.length, searchable);
+        if (window.innerHeight - rect.bottom < approxMenuHeight) {
+          containerRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        }
+      }
       calculatePosition();
     }
     setIsOpen((prev) => !prev);
@@ -109,6 +150,10 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       window.removeEventListener('scroll', handleScrollOrResize, true);
     };
   }, [isOpen, calculatePosition]);
+
+  useEffect(() => {
+    if (!isOpen) setSearchQuery('');
+  }, [isOpen]);
 
   const handleSelect = (val: string) => {
     onChange(val);
@@ -168,23 +213,41 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
       {isOpen && mounted && popoverCoords && createPortal(
         <div
           ref={popoverRef}
-          role="listbox"
           style={{
             position: 'fixed',
             top: popoverCoords.top,
             left: popoverCoords.left,
             width: popoverCoords.width,
             minWidth: 220,
+            maxHeight: popoverCoords.maxHeight,
+            overflowY: 'auto',
             zIndex: 99999,
             borderColor: 'var(--border-subtle)',
             backdropFilter: 'blur(16px)',
           }}
-          className="p-1.5 rounded-2xl shadow-2xl border bg-white dark:bg-slate-900 animate-fade-in max-h-72 overflow-y-auto select-none"
+          className="rounded-2xl shadow-2xl border bg-white dark:bg-slate-900 animate-fade-in select-none"
         >
-          {options.length === 0 ? (
-            <div className="p-3 text-center text-slate-400 text-xs">No options available</div>
+          {searchable && (
+            <label className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-800">
+              <Search size={14} className="shrink-0 text-slate-400" />
+              <input
+                autoFocus
+                type="search"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                placeholder={searchPlaceholder}
+                aria-label={searchPlaceholder}
+                className="w-full bg-transparent outline-none text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400"
+              />
+            </label>
+          )}
+          {visibleOptions.length === 0 ? (
+            <div className="p-3 text-center text-slate-400 text-xs">
+              {options.length === 0 ? 'No options available' : 'No matching options'}
+            </div>
           ) : (
-            options.map((opt) => {
+            <div role="listbox" className="p-1.5 max-h-64 overflow-y-auto">
+            {visibleOptions.map((opt) => {
               const isSelected = opt.value === value;
               return (
                 <button
@@ -216,7 +279,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                   )}
                 </button>
               );
-            })
+            })}
+            </div>
           )}
         </div>,
         document.body

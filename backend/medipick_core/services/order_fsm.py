@@ -5,7 +5,8 @@ applied consistently across the entire platform.
 """
 from __future__ import annotations
 
-import os
+from medipick_core.config import get_core_settings
+import uuid
 from datetime import timedelta
 
 from sqlalchemy import select, update
@@ -32,6 +33,59 @@ FREE_CANCEL_STATES = {
     OrderState.WAITING_PHARMACY_CONFIRMATION,
 }
 TERMINAL_STATES = {OrderState.COMPLETED, OrderState.CANCELLED, OrderState.CLOSED, OrderState.REJECTED}
+
+# Every legal move. order_fsm.transition() rejects anything else with 409 INVALID_TRANSITION.
+_PRE_QUOTE = {
+    OrderState.DRAFT,
+    OrderState.SUBMITTED,
+    OrderState.PRESCRIPTION_VALIDATION,
+    OrderState.AWAITING_PRESCRIPTION_UPLOAD,
+    OrderState.REUPLOAD_REQUESTED,
+}
+ALLOWED_TRANSITIONS: dict[OrderState, frozenset[OrderState]] = {
+    **{
+        s: frozenset({
+            OrderState.SUBMITTED,
+            OrderState.PRESCRIPTION_VALIDATION,
+            OrderState.AWAITING_PRESCRIPTION_UPLOAD,
+            OrderState.REUPLOAD_REQUESTED,
+            OrderState.WAITING_PHARMACY_CONFIRMATION,
+            OrderState.WAITING_CUSTOMER_CONFIRMATION,
+            OrderState.CANCELLED,
+            OrderState.REJECTED,
+        } - {s})
+        for s in _PRE_QUOTE
+    },
+    OrderState.WAITING_PHARMACY_CONFIRMATION: frozenset({
+        OrderState.WAITING_CUSTOMER_CONFIRMATION,
+        OrderState.AWAITING_PRESCRIPTION_UPLOAD,
+        OrderState.REUPLOAD_REQUESTED,
+        OrderState.PREPARING,
+        OrderState.CANCELLED,
+        OrderState.REJECTED,
+    }),
+    OrderState.WAITING_CUSTOMER_CONFIRMATION: frozenset({
+        OrderState.PREPARING,
+        OrderState.WAITING_PHARMACY_CONFIRMATION,  # quote declined → back to the pharmacy
+        OrderState.AWAITING_PRESCRIPTION_UPLOAD,
+        OrderState.CANCELLED,
+        OrderState.REJECTED,
+    }),
+    OrderState.PREPARING: frozenset({OrderState.READY_FOR_PICKUP, OrderState.CANCELLED}),
+    OrderState.READY_FOR_PICKUP: frozenset({OrderState.COMPLETED, OrderState.CANCELLED, OrderState.CLOSED}),
+    OrderState.COMPLETED: frozenset({OrderState.ISSUE_REPORTED, OrderState.CLOSED}),
+    OrderState.ISSUE_REPORTED: frozenset({OrderState.UNDER_REVIEW, OrderState.RESOLVED, OrderState.CLOSED}),
+    OrderState.UNDER_REVIEW: frozenset({OrderState.RESOLVED, OrderState.CLOSED}),
+    OrderState.RESOLVED: frozenset({OrderState.CLOSED}),
+    OrderState.CANCELLED: frozenset(),
+    OrderState.CLOSED: frozenset(),
+    OrderState.REJECTED: frozenset(),
+}
+
+
+def can_transition(current: OrderState, new_state: OrderState) -> bool:
+    return new_state in ALLOWED_TRANSITIONS.get(current, frozenset())
+
 
 _NOTIFICATIONS: dict[OrderState, tuple[NotificationType, str, str]] = {
     OrderState.WAITING_PHARMACY_CONFIRMATION: (
@@ -78,10 +132,16 @@ class OrderFSM:
     ) -> None:
         if order.state == new_state:
             return
+        refunded_now = 0.0
+        if not can_transition(order.state, new_state):
+            raise MediPickException(
+                "INVALID_TRANSITION", 409,
+                f"An order in state {order.state.value} cannot move to {new_state.value}.",
+            )
         now = utcnow()
 
         if new_state == OrderState.READY_FOR_PICKUP:
-            pickup_hours = int(os.getenv("PICKUP_WINDOW_HOURS", "24"))
+            pickup_hours = get_core_settings().PICKUP_WINDOW_HOURS
             order.pickup_code = generate_otp()
             order.pickup_code_verified = False
             order.pickup_deadline = now + timedelta(hours=pickup_hours)
@@ -108,10 +168,8 @@ class OrderFSM:
                 .values(status=QuoteStatus.EXPIRED)
             )
             if order.is_paid:
-                await payment_service.refund_order(db, order)
-                if order.payment_method != PaymentMethod.ONLINE and order.refund_status != "REFUNDED":
-                    order.refund_status = "REFUNDED"
-                    order.refund_amount = float(order.total_amount)
+                # Mentioned in the cancellation message below — no separate refund notification.
+                refunded_now = await payment_service.refund_order(db, order, notify=False)
             if reason:
                 order.reject_reason = reason
 
@@ -124,6 +182,9 @@ class OrderFSM:
             text = body.format(no=order.order_number, pharmacy=pharmacy_name)
             if new_state == OrderState.CANCELLED and reason:
                 text = f"{text} Reason: {reason}"
+            if new_state == OrderState.CANCELLED and refunded_now > 0:
+                where = "to your card" if order.payment_method == PaymentMethod.ONLINE else "at the pharmacy counter"
+                text = f"{text} A refund of LKR {refunded_now:,.2f} was issued {where}."
             await notification_service.notify_customer(
                 db, order.customer_id, ntype, title, text, order_id=order.id,
             )
@@ -180,11 +241,69 @@ class OrderFSM:
 
     @staticmethod
     def apply_strike(customer: Customer) -> None:
-        lockout_hours = int(os.getenv("LOCKOUT_HOURS", "24"))
+        lockout_hours = get_core_settings().LOCKOUT_HOURS
         customer.no_show_count += 1
         if customer.no_show_count >= customer.strike_limit:
             customer.is_locked = True
             customer.locked_until = utcnow() + timedelta(hours=lockout_hours)
+
+
+    async def expire_stale_quotes(
+        self,
+        db: AsyncSession,
+        *,
+        customer_id: uuid.UUID | None = None,
+        pharmacy_id: uuid.UUID | None = None,
+    ) -> int:
+        """Cancel WAITING_CUSTOMER_CONFIRMATION orders whose latest quote expired.
+
+        Shared by both backends (customer order list, pharmacy queue, stats). One query
+        loads each waiting order's latest quote; every cancellation goes through
+        transition() so customer and pharmacy are notified.
+        """
+        from sqlalchemy import func
+
+        from medipick_core.utils.timeutil import as_aware
+
+        scope = [Order.state == OrderState.WAITING_CUSTOMER_CONFIRMATION]
+        if customer_id is not None:
+            scope.append(Order.customer_id == customer_id)
+        if pharmacy_id is not None:
+            scope.append(Order.pharmacy_id == pharmacy_id)
+
+        latest = (
+            select(Quote.order_id, func.max(Quote.created_at).label("created_at"))
+            .join(Order, Order.id == Quote.order_id)
+            .where(*scope)
+            .group_by(Quote.order_id)
+            .subquery()
+        )
+        rows = (await db.execute(
+            select(Order, Quote)
+            .join(latest, latest.c.order_id == Order.id)
+            .join(Quote, (Quote.order_id == latest.c.order_id) & (Quote.created_at == latest.c.created_at))
+        )).all()
+
+        now = utcnow()
+        expired = 0
+        seen: set[uuid.UUID] = set()
+        for order, quote in rows:
+            if order.id in seen:
+                continue
+            seen.add(order.id)
+            if quote.status == QuoteStatus.EXPIRED or (
+                quote.valid_until is not None and as_aware(quote.valid_until) <= now
+            ):
+                quote.status = QuoteStatus.EXPIRED
+                order.sla_customer_confirm_deadline = None
+                await self.transition(
+                    db, order, OrderState.CANCELLED,
+                    reason="Quote expired — not accepted within the time limit.",
+                )
+                expired += 1
+        if expired:
+            await db.flush()
+        return expired
 
 
 order_fsm = OrderFSM()

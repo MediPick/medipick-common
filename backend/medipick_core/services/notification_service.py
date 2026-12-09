@@ -12,12 +12,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 import logging
-import os
+from medipick_core.config import get_core_settings
 from typing import Iterable
 import uuid
 
 import httpx
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from medipick_core import rbac
@@ -165,10 +165,80 @@ NOTIFICATION_RULES: dict[NotificationType, NotificationRouteRule] = {
         target_subtab="Quotes",
         category="orders",
     ),
-    NotificationType.SYSTEM: NotificationRouteRule(
-        required_permissions=("canManageStaff", "canReviewRx"),
+    # Customer-only type: no staff role ever sees it (empty permission set).
+    NotificationType.QUOTE_RECEIVED: NotificationRouteRule(
+        required_permissions=(),
         allowed_roles=(),
+        target_tab="orders",
+        target_subtab="Quotes",
+        category="orders",
+    ),
+    NotificationType.CHAT_MESSAGE: NotificationRouteRule(
+        required_permissions=("canReviewRx",),
+        allowed_roles=(),
+        target_tab="patients",
+        target_subtab="messages",
+        category="patients",
+    ),
+    NotificationType.REVIEW_RECEIVED: NotificationRouteRule(
+        required_permissions=("canReviewRx", "canManageStaff"),
+        allowed_roles=(),
+        target_tab="patients",
+        target_subtab="reviews",
+        category="patients",
+    ),
+    NotificationType.SYSTEM: NotificationRouteRule(
+        required_permissions=(
+            "canManageStaff", "canReviewRx", "canManageInventory",
+            "canApproveQuotes", "canProcessRefunds", "canViewFinancials",
+        ),
+        allowed_roles=("CASHIER", "DISPENSARY_ASSISTANT", "INVENTORY_CLERK", "INVESTOR"),
         target_tab="dashboard",
+        target_subtab=None,
+        category="system",
+    ),
+    NotificationType.PLATFORM_ANNOUNCEMENT: NotificationRouteRule(
+        required_permissions=(
+            "canManageStaff", "canReviewRx", "canManageInventory",
+            "canApproveQuotes", "canProcessRefunds", "canViewFinancials",
+        ),
+        allowed_roles=("CASHIER", "DISPENSARY_ASSISTANT", "INVENTORY_CLERK", "INVESTOR"),
+        target_tab="dashboard",
+        target_subtab=None,
+        category="system",
+    ),
+    NotificationType.ISSUE_UPDATED: NotificationRouteRule(
+        required_permissions=("canProcessRefunds", "canManageStaff"),
+        allowed_roles=(),
+        target_tab="patients",
+        target_subtab="disputes",
+        category="patients",
+    ),
+    NotificationType.REVIEW_REPLIED: NotificationRouteRule(
+        required_permissions=(),
+        allowed_roles=(),
+        target_tab="patients",
+        target_subtab="reviews",
+        category="patients",
+    ),
+    NotificationType.ACCOUNT_ALERT: NotificationRouteRule(
+        required_permissions=(),
+        allowed_roles=(),
+        target_tab="settings",
+        target_subtab=None,
+        category="system",
+    ),
+    NotificationType.PRIVACY_REQUEST_UPDATE: NotificationRouteRule(
+        required_permissions=(),
+        allowed_roles=(),
+        target_tab="settings",
+        target_subtab=None,
+        category="system",
+    ),
+    NotificationType.SUPPORT_TICKET_UPDATE: NotificationRouteRule(
+        required_permissions=("canManageStaff",),
+        allowed_roles=(),
+        target_tab="support",
         target_subtab=None,
         category="system",
     ),
@@ -237,6 +307,8 @@ class NotificationService:
         body: str,
         order_id: uuid.UUID | None = None,
         prescription_id: uuid.UUID | None = None,
+        target_type: str | None = None,
+        target_id: uuid.UUID | None = None,
     ) -> Notification | None:
         result = await db.execute(select(Customer).where(Customer.id == customer_id))
         customer = result.scalar_one_or_none()
@@ -247,6 +319,8 @@ class NotificationService:
             user_id=customer.user_id,
             order_id=order_id,
             prescription_id=prescription_id,
+            target_type=target_type,
+            target_id=target_id,
             notification_type=notification_type,
             title=title[:255],
             message_body=body,
@@ -254,7 +328,7 @@ class NotificationService:
         db.add(notification)
         await db.flush()
 
-        expo_push_enabled = os.getenv("EXPO_PUSH_ENABLED", "false").lower() in ("true", "1", "yes")
+        expo_push_enabled = get_core_settings().EXPO_PUSH_ENABLED
         if expo_push_enabled and customer.push_notifications_enabled and customer.push_token:
             data = {"type": notification_type.value, "notificationId": str(notification.id)}
             if order_id:
@@ -275,6 +349,8 @@ class NotificationService:
         *,
         order_id: uuid.UUID | None = None,
         prescription_id: uuid.UUID | None = None,
+        target_type: str | None = None,
+        target_id: uuid.UUID | None = None,
         required_permissions: Iterable[str] | None = None,
         allowed_roles: Iterable[str] | None = None,
         exclude_user_id: uuid.UUID | None = None,
@@ -306,6 +382,9 @@ class NotificationService:
                 user_id=user_id,
                 order_id=order_id,
                 prescription_id=prescription_id,
+                pharmacy_id=pharmacy_id,
+                target_type=target_type,
+                target_id=target_id,
                 notification_type=notification_type,
                 title=title[:255],
                 message_body=body,
@@ -353,8 +432,12 @@ class NotificationService:
         *,
         unread_only: bool = False,
         allowed_types: Iterable[NotificationType] | None = None,
+        pharmacy_id: uuid.UUID | None = None,
     ) -> list:
         conditions = [Notification.user_id == user_id]
+        if pharmacy_id is not None:
+            # Current branch only; rows without a branch (legacy / system) stay visible.
+            conditions.append(or_(Notification.pharmacy_id == pharmacy_id, Notification.pharmacy_id.is_(None)))
         if unread_only:
             conditions.append(Notification.is_read.is_(False))
         if allowed_types is not None:
@@ -375,8 +458,11 @@ class NotificationService:
         limit: int,
         *,
         allowed_types: Iterable[NotificationType] | None = None,
+        pharmacy_id: uuid.UUID | None = None,
     ) -> tuple[list[Notification], int]:
-        conditions = self._base_conditions(user_id, unread_only=unread_only, allowed_types=allowed_types)
+        conditions = self._base_conditions(
+            user_id, unread_only=unread_only, allowed_types=allowed_types, pharmacy_id=pharmacy_id
+        )
         total = (await db.execute(select(func.count()).select_from(Notification).where(*conditions))).scalar_one()
         result = await db.execute(
             select(Notification)
@@ -395,9 +481,12 @@ class NotificationService:
         unread_only: bool,
         page: int,
         limit: int,
+        *,
+        pharmacy_id: uuid.UUID | None = None,
     ) -> tuple[list[Notification], int]:
         return await self.list_notifications(
-            db, user_id, unread_only, page, limit, allowed_types=allowed_types_for_staff(staff_role)
+            db, user_id, unread_only, page, limit,
+            allowed_types=allowed_types_for_staff(staff_role), pharmacy_id=pharmacy_id,
         )
 
     async def set_read(
@@ -408,8 +497,9 @@ class NotificationService:
         is_read: bool = True,
         *,
         allowed_types: Iterable[NotificationType] | None = None,
+        pharmacy_id: uuid.UUID | None = None,
     ) -> Notification:
-        conditions = self._base_conditions(user_id, allowed_types=allowed_types)
+        conditions = self._base_conditions(user_id, allowed_types=allowed_types, pharmacy_id=pharmacy_id)
         conditions.append(Notification.id == notification_id)
         result = await db.execute(select(Notification).where(*conditions))
         notification = result.scalar_one_or_none()
@@ -431,8 +521,11 @@ class NotificationService:
         user_id: uuid.UUID,
         *,
         allowed_types: Iterable[NotificationType] | None = None,
+        pharmacy_id: uuid.UUID | None = None,
     ) -> int:
-        conditions = self._base_conditions(user_id, unread_only=True, allowed_types=allowed_types)
+        conditions = self._base_conditions(
+            user_id, unread_only=True, allowed_types=allowed_types, pharmacy_id=pharmacy_id
+        )
         result = await db.execute(
             update(Notification).where(*conditions).values(is_read=True)
         )
@@ -445,8 +538,11 @@ class NotificationService:
         user_id: uuid.UUID,
         *,
         allowed_types: Iterable[NotificationType] | None = None,
+        pharmacy_id: uuid.UUID | None = None,
     ) -> int:
-        conditions = self._base_conditions(user_id, unread_only=True, allowed_types=allowed_types)
+        conditions = self._base_conditions(
+            user_id, unread_only=True, allowed_types=allowed_types, pharmacy_id=pharmacy_id
+        )
         result = await db.execute(
             select(func.count()).select_from(Notification).where(*conditions)
         )

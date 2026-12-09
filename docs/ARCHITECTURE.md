@@ -147,3 +147,13 @@ flowchart LR
    * Only staff members with active, verified **SLMC registration numbers** (`Owner / Chief Pharmacist`, `Designated Manager / Pharmacist`, `Staff Pharmacist`) hold permission to review prescriptions and send price quotes (`canReviewRx`, `canApproveQuotes`).
 4. **Physical Pickup PIN Custody**:
    * Releasing prescription orders at the dispensary counter requires validating the customer's secret 6-digit **Pickup PIN**, preventing misdispensing and fraud.
+
+
+---
+
+## Customer Governance, Async Support & Platform Announcements (`0005_customer_governance_and_support`)
+
+- **Shared Tables Added in `medipick-common`**: `customer_support_tickets`, `customer_support_messages`, `pharmacy_support_messages`, `privacy_requests`, `content_reports`, and `platform_announcements`.
+- **Extended Shared Tables**: `users` (`account_status`, `status_reason`, `deactivated_at`), `customers` (`restriction_reason`), `prescriptions` (`purged_at`), `order_ratings` (`updated_at`), `issues` (`RESOLUTION_PROPOSED`, `CUSTOMER_DECLINED`, `ESCALATED`, customer response & escalation fields, chronological `events`), `notifications` (`target_type`, `target_id`, new `NotificationType` values), `pharmacies` (`deactivated_at`, `deactivation_reason`, `closure_requested_at`), and `pharmacy_compliance_documents` (`license_number`, `expiry_date`).
+- **Canonical OpenAPI**: Regenerated via `medipick-common/scripts/generate_openapi.py` (`146` customer paths, `68` pharmacy paths).
+- **Repeatable Demo Seeding**: `medipick-customer-backend/seed_demo_customer.py` (development-only, idempotent deterministic UUIDs for customer `+94779236973` / Peris and `Healthguard Pharmacy - Nugegoda`).

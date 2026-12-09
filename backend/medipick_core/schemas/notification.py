@@ -17,6 +17,8 @@ class NotificationOut(BaseModel):
     title: str
     body: str
     orderId: str | None
+    targetType: str | None = None
+    targetId: str | None = None
     read: bool
     createdAt: datetime
 
@@ -28,6 +30,8 @@ class NotificationOut(BaseModel):
             title=n.title,
             body=n.message_body,
             orderId=str(n.order_id) if n.order_id else None,
+            targetType=n.target_type,
+            targetId=str(n.target_id) if n.target_id else None,
             read=n.is_read,
             createdAt=n.created_at,
         )
@@ -52,6 +56,8 @@ class PharmacyNotificationOut(NotificationOut):
             body=n.message_body,
             orderId=str(n.order_id) if n.order_id else None,
             prescriptionId=str(n.prescription_id) if n.prescription_id else None,
+            targetType=n.target_type,
+            targetId=str(n.target_id) if n.target_id else None,
             targetTab=rule.target_tab,
             targetSubTab=rule.target_subtab,
             read=n.is_read,

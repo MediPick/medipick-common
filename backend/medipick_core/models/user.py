@@ -10,11 +10,12 @@ import enum
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from medipick_core.database import Base
+from medipick_core.models._types import str_enum
 
 
 class UserRole(str, enum.Enum):
@@ -22,6 +23,14 @@ class UserRole(str, enum.Enum):
     PHARMACIST = "PHARMACIST"
     PHARMACY_STAFF = "PHARMACY_STAFF"
     PLATFORM_ADMIN = "PLATFORM_ADMIN"
+
+
+class AccountStatus(str, enum.Enum):
+    ACTIVE = "ACTIVE"
+    RESTRICTED = "RESTRICTED"
+    DEACTIVATED = "DEACTIVATED"
+    SUSPENDED = "SUSPENDED"
+    DELETED = "DELETED"
 
 
 class User(Base):
@@ -71,6 +80,21 @@ class User(Base):
         default=True,
         nullable=False,
         comment="Soft-delete / account suspension flag.",
+    )
+    account_status: Mapped[AccountStatus] = mapped_column(
+        str_enum(AccountStatus, 20),
+        default=AccountStatus.ACTIVE,
+        nullable=False,
+        comment="Lifecycle status: ACTIVE, RESTRICTED, DEACTIVATED, SUSPENDED, or DELETED.",
+    )
+    status_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Human-readable explanation when RESTRICTED or SUSPENDED.",
+    )
+    deactivated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
     )
     pharmacy_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),

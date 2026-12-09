@@ -190,3 +190,7 @@ MediPick adheres to the Sri Lanka **Personal Data Protection Act (PDPA) No. 9 of
    * Terraform GCP Cloud Run configuration sets `ingress = "INGRESS_TRAFFIC_INTERNAL_ONLY"` so the vision service is never exposed to public internet traffic.
 5. **Database Transport Encryption (SSL Support)**:
    * SQLAlchemy asyncpg engine supports `DATABASE_SSL=require`, ensuring cloud PostgreSQL traffic over remote networks is encrypted with TLS.
+6. **Branch- and Role-Scoped Pharmacy Notifications**:
+   * Customer chat and review events fan out only to active staff profiles belonging to the order's pharmacy and passing the shared permission rule (`canReviewRx`, or `canManageStaff` for reviews).
+   * Customer-message notifications are emitted once per unread streak and contain no message text or patient details. Pharmacy notification list/read/count queries are filtered by the active branch.
+   * Verification: `test_customer_chat_notification_is_sent_once_per_unread_streak` and `test_patient_notifications_follow_staff_permissions`.

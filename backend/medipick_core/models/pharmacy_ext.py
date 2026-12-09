@@ -50,6 +50,7 @@ class PharmacyBankDetails(Base):
     )
     bank_name: Mapped[str] = mapped_column(String(150), nullable=False)
     branch_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    branch_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
     account_holder_name: Mapped[str] = mapped_column(String(255), nullable=False)
     account_number: Mapped[str] = mapped_column(String(50), nullable=False)
     passbook_file_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -75,6 +76,8 @@ class ComplianceDocument(Base):
     file_key: Mapped[str | None] = mapped_column(String(255), nullable=True)
     file_size_bytes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="pending_review", nullable=False)  # verified | pending_review | rejected
+    license_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     uploaded_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True,
     )

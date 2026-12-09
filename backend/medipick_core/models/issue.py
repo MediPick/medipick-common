@@ -28,6 +28,9 @@ class IssueType(str, enum.Enum):
 class IssueStatus(str, enum.Enum):
     OPEN = "OPEN"
     UNDER_REVIEW = "UNDER_REVIEW"
+    RESOLUTION_PROPOSED = "RESOLUTION_PROPOSED"
+    CUSTOMER_DECLINED = "CUSTOMER_DECLINED"
+    ESCALATED = "ESCALATED"
     RESOLVED = "RESOLVED"
     REJECTED = "REJECTED"
 
@@ -46,8 +49,24 @@ class Issue(Base):
     issue_type: Mapped[IssueType] = mapped_column(str_enum(IssueType), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     evidence_file_keys: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
-    status: Mapped[IssueStatus] = mapped_column(str_enum(IssueStatus, 20), nullable=False, default=IssueStatus.OPEN)
+    status: Mapped[IssueStatus] = mapped_column(str_enum(IssueStatus, 30), nullable=False, default=IssueStatus.OPEN)
     resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # Customer response to proposed pharmacy resolution
+    customer_response_status: Mapped[str | None] = mapped_column(String(20), nullable=True)  # PENDING | ACCEPTED | DECLINED
+    customer_response_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    customer_evidence_keys: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    customer_responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Escalation to MediPick Support (in-place, max 1 per issue)
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    escalation_evidence_keys: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    admin_decision_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    admin_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    # Chronological timeline entries
+    events: Mapped[list[dict]] = mapped_column(JSONB, nullable=False, default=list)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

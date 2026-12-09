@@ -78,6 +78,11 @@ class Customer(Base):
         nullable=True,
         comment="Lock expires after LOCKOUT_HOURS. Null when not locked.",
     )
+    restriction_reason: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Explanation displayed when account is restricted or strike-locked.",
+    )
 
     # ── Notifications ─────────────────────────────────────────────────────────
     push_notifications_enabled: Mapped[bool] = mapped_column(

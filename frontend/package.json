@@ -11,7 +11,8 @@
     "./navigation": "./src/navigation/index.ts",
     "./utils": "./src/utils/index.ts",
     "./auth": "./src/auth/index.ts",
-    "./hooks": "./src/hooks/index.ts"
+    "./hooks": "./src/hooks/index.ts",
+    "./chat": "./src/chat/index.ts"
   },
   "dependencies": {
     "exceljs": "^4.4.0",
