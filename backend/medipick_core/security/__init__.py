@@ -5,7 +5,6 @@ JWT creation/verification, OTP generation/hashing, refresh token hashing.
 from __future__ import annotations
 
 import hashlib
-import os
 import secrets
 import string
 import uuid
@@ -14,9 +13,12 @@ from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
-DEFAULT_SECRET_KEY = os.getenv("JWT_SECRET_KEY", "change-me-in-production")
-DEFAULT_ALGORITHM = os.getenv("JWT_ALGORITHM", "HS256")
-DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "15"))
+from medipick_core.config import get_core_settings
+
+
+def _jwt_defaults() -> tuple[str, str, int]:
+    cfg = get_core_settings()
+    return cfg.JWT_SECRET_KEY, cfg.JWT_ALGORITHM, cfg.ACCESS_TOKEN_EXPIRE_MINUTES
 
 # ─── Password / OTP Context ───────────────────────────────────────────────────
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -67,7 +69,7 @@ def create_access_token(
     Payload: { sub, role, phone, scope, iat, exp }
     """
     now = datetime.now(timezone.utc)
-    duration = expires_minutes or DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES
+    duration = expires_minutes or _jwt_defaults()[2]
     expire = now + timedelta(minutes=duration)
 
     payload = {
@@ -79,8 +81,8 @@ def create_access_token(
         "exp": int(expire.timestamp()),
     }
 
-    key = secret_key or DEFAULT_SECRET_KEY
-    alg = algorithm or DEFAULT_ALGORITHM
+    key = secret_key or _jwt_defaults()[0]
+    alg = algorithm or _jwt_defaults()[1]
     return jwt.encode(payload, key, algorithm=alg)
 
 
@@ -93,8 +95,8 @@ def decode_access_token(
     Decodes and verifies a JWT access token.
     Raises jose.JWTError on invalid/expired tokens.
     """
-    key = secret_key or DEFAULT_SECRET_KEY
-    alg = algorithm or DEFAULT_ALGORITHM
+    key = secret_key or _jwt_defaults()[0]
+    alg = algorithm or _jwt_defaults()[1]
     return jwt.decode(token, key, algorithms=[alg])
 
 
@@ -114,7 +116,7 @@ def create_staff_access_token(
     Same claim set as create_access_token, plus `pharmacy_id` and `staff_role`.
     """
     now = datetime.now(timezone.utc)
-    duration = expires_minutes or DEFAULT_ACCESS_TOKEN_EXPIRE_MINUTES
+    duration = expires_minutes or _jwt_defaults()[2]
     payload = {
         "sub": str(user_id),
         "role": role,
@@ -125,8 +127,8 @@ def create_staff_access_token(
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=duration)).timestamp()),
     }
-    key = secret_key or DEFAULT_SECRET_KEY
-    alg = algorithm or DEFAULT_ALGORITHM
+    key = secret_key or _jwt_defaults()[0]
+    alg = algorithm or _jwt_defaults()[1]
     return jwt.encode(payload, key, algorithm=alg)
 
 

@@ -41,3 +41,15 @@ MediPick employs a unified, accessible, high-contrast healthcare visual design s
 * **Section Headers:** `text-base` (16px), SemiBold (`600`)
 * **Body / Table Cells:** `text-sm` (14px), Regular (`400`)
 * **Labels / Meta / Badges:** `text-xs` (12px), Medium (`500`) / SemiBold (`600`)
+
+## 4. Searchable selectors
+
+The shared `CustomSelect` supports an optional `searchable` mode for long option lists.
+Leave it disabled for short lists; enable it for directory-backed selections and provide
+an appropriate `searchPlaceholder`. The default behavior and visual treatment remain
+unchanged when search is not enabled.
+
+Directory forms may set `forceDropDown` to keep the menu below its trigger. When the menu
+needs more room, the trigger scrolls into view and the option list remains viewport-bounded.
+Use `searchMatch="prefix"` when a directory should return labels beginning with the query;
+the default `contains` behavior remains available for general-purpose lists.

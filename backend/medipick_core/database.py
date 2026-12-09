@@ -4,7 +4,6 @@ SQLAlchemy 2.0 async setup using asyncpg driver.
 """
 from __future__ import annotations
 
-import os
 import uuid
 from collections.abc import AsyncGenerator
 
@@ -15,13 +14,20 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.orm import DeclarativeBase
 
-DEFAULT_DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://medipick:password@localhost:5433/medipick_db",
-)
+from medipick_core.config import get_core_settings
+
 
 def create_db_engine(database_url: str | None = None):
-    url = database_url or os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    cfg = get_core_settings()
+    url = database_url or cfg.DATABASE_URL
+    ssl_env = cfg.DATABASE_SSL.lower()
+    connect_args: dict[str, object] = {
+        "statement_cache_size": 0,
+        "prepared_statement_cache_size": 0,
+        "prepared_statement_name_func": lambda: f"__asyncpg_{uuid.uuid4().hex}__",
+    }
+    if ssl_env in ("true", "1", "yes", "require"):
+        connect_args["ssl"] = "require"
     return create_async_engine(
         url,
         echo=False,
@@ -29,11 +35,7 @@ def create_db_engine(database_url: str | None = None):
         max_overflow=5,
         pool_recycle=1800,
         pool_pre_ping=True,
-        connect_args={
-            "statement_cache_size": 0,
-            "prepared_statement_cache_size": 0,
-            "prepared_statement_name_func": lambda: f"__asyncpg_{uuid.uuid4().hex}__",
-        },
+        connect_args=connect_args,
     )
 
 engine = create_db_engine()

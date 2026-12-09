@@ -7,3 +7,5 @@ export * from './CustomDatePicker';
 export * from './CustomSelect';
 export * from './ValidationModal';
 export * from './SolidCheckIcon';
+export * from './HighResMediaViewer';
+export * from './ErrorBoundary';

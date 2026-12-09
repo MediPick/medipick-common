@@ -210,23 +210,30 @@ export async function downloadFinancialReportPdf(props: FinancialExcelProps): Pr
   doc.setFont('helvetica', 'bold');
   doc.text('2. CLINICAL DISPENSING, QUALITY & OPERATIONAL BENCHMARKS', margin, nextY1);
 
+  const rxEligibleOrders = props.rxOrders + (props.mixedOrders || 0);
+  const attachStr =
+    typeof props.attachRate === 'number'
+      ? `${props.attachRate.toFixed(1)}%`
+      : props.attachRate ||
+        (rxEligibleOrders > 0 ? `${(((props.mixedOrders || 0) / rxEligibleOrders) * 100).toFixed(1)}%` : '0.0%');
+
   fn(doc, {
     startY: nextY1 + 2,
     margin: { left: margin, right: margin },
     head: [['Quality Indicator / Metric', 'Recorded Value', 'Metric Unit', 'Dispensary Benchmark', 'Clinical Custody', 'Statutory Standard']],
     body: [
       ['Total Invoiced Orders', `${props.orders}`, 'Completed Orders', '100% Target Met', 'Supervising Pharmacist', 'NMRA Act § 54 & GPP'],
-      ['Prescription POM Orders', `${props.rxOrders}`, 'POM Prescriptions', 'Dispensed under Custody', 'Registered Pharmacist', 'Schedule III & IV (POM)'],
-      ['Over-The-Counter Orders', `${props.otcOrders}`, 'OTC Transactions', 'General Healthcare Sales', 'Dispensary Staff', 'Schedule I & II (OTC)'],
+      ['Prescription Orders (Rx Only)', `${props.rxOrders}`, 'Rx Desk Orders', 'Dispensed under Custody', 'Registered Pharmacist', 'Schedule III & IV (POM)'],
+      ['OTC Retail Only Orders', `${props.otcOrders}`, 'OTC Cart Orders', 'General Healthcare Sales', 'Dispensary Staff', 'Schedule I & II (OTC)'],
       ['Mixed Basket Orders (Rx+OTC)', `${props.mixedOrders || 0}`, 'Mixed Orders', 'Commercial Growth', 'Pharmacist Consultation', 'Unified Checkout System'],
-      ['Prescription Line Sales (Rx POM)', `LKR ${(props.rxRevenue ?? props.stats.rxRevenue ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, 'LKR Volume', 'Clinical Core Line', 'Registered Pharmacist', 'Schedule III & IV Formulary'],
-      ['OTC Healthcare Line Sales', `LKR ${(props.otcRevenue ?? props.stats.otcRevenue ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, 'LKR Volume', 'Wellness & OTC Line', 'Dispensary Staff', 'Schedule I & II General'],
-      ['OTC Basket Attach Rate', `${typeof props.attachRate === 'number' ? props.attachRate.toFixed(1) + '%' : props.attachRate || (props.orders > 0 ? (((props.mixedOrders || 0) / props.orders) * 100).toFixed(1) + '%' : '0.0%')}`, 'Cross-Sell %', 'Target Benchmark: ≥ 30%', 'Commercials Team', 'GPP Commercial Telemetry'],
+      ['Rx Workflow Revenue (Rx Desk)', `LKR ${(props.rxRevenue ?? props.stats.rxRevenue ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, 'LKR Volume', 'Rx Desk Flow', 'Registered Pharmacist', 'Order Channel Split'],
+      ['OTC Cart Revenue (OTC Shelf)', `LKR ${(props.otcRevenue ?? props.stats.otcRevenue ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, 'LKR Volume', 'Self-Added Retail Flow', 'Dispensary Staff', 'Order Channel Split'],
+      ['OTC Basket Attach Rate', attachStr, 'Cross-Sell %', 'Mixed / (Rx + Mixed)', 'Commercials Team', 'GPP Commercial Telemetry'],
       ['Mean Basket Size (ABV)', `LKR ${(props.stats.current.avgBasket || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`, 'LKR / Transaction', 'Commercial Benchmark', 'Dispensary Commercials', 'Standard Shelf Margin'],
-      ['Average Quote Turnaround (TAT)', `${(props.stats.current.avgQuoteTurnaroundMinutes || 0).toFixed(1)} mins`, 'Turnaround Speed', 'Target SLA: ≤ 10 mins', 'Registered Pharmacist', 'Good Pharmacy Practice'],
-      ['Bench Preparation Speed', `${(props.stats.current.avgPrepMinutes || 0).toFixed(1)} mins`, 'Bench Assembly Time', 'Target SLA: ≤ 15 mins', 'Dispensing Staff', 'GPP Handover Standard'],
-      ['Quote Acceptance Rate', `${(props.stats.current.quoteAcceptanceRate || 0).toFixed(1)}%`, 'Customer Conversion', 'Target: ≥ 85%', 'Dispensary Management', 'Digital Prescription Flow'],
-      ['Fulfillment On-Time SLA Rate', `${(props.stats.current.onTimeRate || 0).toFixed(1)}%`, 'Handover Speed %', 'Benchmark: 95.0%', 'Operations Team', 'Good Pharmacy Practice (SLA Met)'],
+      ['Average Quote Turnaround (TAT)', `${(props.stats.current.avgQuoteTurnaroundMinutes || 0).toFixed(1)} mins`, 'Turnaround Speed', 'Target SLA: <= 4.5 mins', 'Registered Pharmacist', 'Good Pharmacy Practice'],
+      ['Bench Preparation Speed', `${(props.stats.current.avgPrepMinutes || 0).toFixed(1)} mins`, 'Bench Assembly Time', 'Target SLA: <= 20.0 mins', 'Dispensing Staff', 'GPP Handover Standard'],
+      ['Quote Acceptance Rate', `${(props.stats.current.quoteAcceptanceRate || 0).toFixed(1)}%`, 'Customer Conversion', 'Target: >= 80.0%', 'Dispensary Management', 'Digital Prescription Flow'],
+      ['Fulfillment On-Time SLA Rate', `${(props.stats.current.onTimeRate || 0).toFixed(1)}%`, 'Handover Speed %', 'Benchmark: 95.0%', 'Operations Team', 'Good Pharmacy Practice'],
       ['Active Marketing Campaigns', `${props.activePromos}`, 'Active Campaigns', 'Active Store Offers', 'Marketing & Retail', 'Fair Trading Regulations'],
       ['Total Campaign Redemptions', `${props.totalRedemptions}`, 'Discount Claims', 'Customer Redemptions', 'Marketing & Retail', 'Absorbed in Net Sales'],
     ],
@@ -250,11 +257,77 @@ export async function downloadFinancialReportPdf(props: FinancialExcelProps): Pr
 
   const nextY2 = (doc as any).lastAutoTable.finalY + 6;
 
-  // 6. Section 3: Therapeutic Category Sales Contribution
+  // 5b. Section 3: Catalog Drug Class Attribution (requires_prescription Truth)
+  const dc = props.stats.drugClassBreakdown;
+  const pomRev = dc?.pomRevenue ?? 0;
+  const nonRxRev = dc?.nonRxRevenue ?? 0;
+  const customRev = dc?.customRevenue ?? 0;
+  const dcTotalRev = pomRev + nonRxRev + customRev || 1;
+  const pomUnits = dc?.pomUnits ?? 0;
+  const nonRxUnits = dc?.nonRxUnits ?? 0;
+  const customUnits = dc?.customUnits ?? 0;
+  const rxWfTotal = dc?.rxWorkflowOrdersCount ?? 0;
+  const rxWfPom = dc?.rxWorkflowWithPomCount ?? 0;
+
   doc.setTextColor(...BRAND_DARK);
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'bold');
-  doc.text('3. THERAPEUTIC CATEGORY SALES CONTRIBUTION', margin, nextY2);
+  doc.text('3. CATALOG DRUG CLASS ATTRIBUTION (requires_prescription AUDIT)', margin, nextY2);
+
+  fn(doc, {
+    startY: nextY2 + 2,
+    margin: { left: margin, right: margin },
+    head: [['Catalog Drug Class', 'Invoiced Sales (LKR)', 'Share (%)', 'Units Sold', 'Source & Rx Audit']],
+    body: [
+      [
+        'Rx-Only Medicines (POM)',
+        `LKR ${pomRev.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+        `${((pomRev / dcTotalRev) * 100).toFixed(1)}%`,
+        `${pomUnits.toLocaleString()}`,
+        'Medicine.requires_prescription = True (POM drugs across all orders)',
+      ],
+      [
+        'Non-Rx / OTC Products',
+        `LKR ${nonRxRev.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+        `${((nonRxRev / dcTotalRev) * 100).toFixed(1)}%`,
+        `${nonRxUnits.toLocaleString()}`,
+        'Medicine.requires_prescription = False (includes non-Rx items inside Rx sheets)',
+      ],
+      [
+        'Custom / Unlisted Items',
+        `LKR ${customRev.toLocaleString('en-US', { minimumFractionDigits: 2 })}`,
+        `${((customRev / dcTotalRev) * 100).toFixed(1)}%`,
+        `${customUnits.toLocaleString()}`,
+        `Rx Sheet Audit: ${rxWfPom} of ${rxWfTotal} Rx/Mixed orders contained >= 1 POM item`,
+      ],
+    ],
+    theme: 'grid',
+    headStyles: {
+      fillColor: [...BRAND_TEAL],
+      textColor: [...WHITE],
+      fontStyle: 'bold',
+      fontSize: 7.5,
+      cellPadding: 2,
+    },
+    bodyStyles: {
+      fontSize: 7.5,
+      cellPadding: 1.8,
+      textColor: [...TEXT_MAIN],
+    },
+    columnStyles: {
+      1: { halign: 'right', fontStyle: 'bold' },
+      2: { halign: 'center', textColor: [...BRAND_TEAL], fontStyle: 'bold' },
+      3: { halign: 'center' },
+    },
+  });
+
+  const nextY2b = (doc as any).lastAutoTable.finalY + 6;
+
+  // 6. Section 4: Therapeutic Category Sales Contribution
+  doc.setTextColor(...BRAND_DARK);
+  doc.setFontSize(8.5);
+  doc.setFont('helvetica', 'bold');
+  doc.text('4. THERAPEUTIC CATEGORY SALES CONTRIBUTION', margin, nextY2b);
 
   const categoryRows = props.categories.map((cat) => [
     cat.name,
@@ -265,7 +338,7 @@ export async function downloadFinancialReportPdf(props: FinancialExcelProps): Pr
   ]);
 
   fn(doc, {
-    startY: nextY2 + 2,
+    startY: nextY2b + 2,
     margin: { left: margin, right: margin },
     head: [['Therapeutic Class / Category', 'Invoiced Sales (LKR)', 'Revenue Share (%)', 'Category Rating', 'Formulary Status']],
     body: categoryRows,
@@ -300,7 +373,7 @@ export async function downloadFinancialReportPdf(props: FinancialExcelProps): Pr
     doc.setTextColor(...BRAND_DARK);
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
-    doc.text('4. DAILY DISPENSARY FULFILLMENT & REVENUE TRAJECTORY', margin, startY4);
+    doc.text('5. DAILY DISPENSARY FULFILLMENT & REVENUE TRAJECTORY', margin, startY4);
 
     const trajectoryRows = props.points.map((pt) => {
       const rxVal =
@@ -326,7 +399,7 @@ export async function downloadFinancialReportPdf(props: FinancialExcelProps): Pr
     fn(doc, {
       startY: startY4 + 2,
       margin: { left: margin, right: margin },
-      head: [['Code', 'Date & Interval', 'Invoiced Sales', 'Rx POM', 'OTC & Wellness', 'Orders', 'Mixed', 'Status']],
+      head: [['Code', 'Date & Interval', 'Invoiced Sales', 'Rx Desk', 'OTC Cart', 'Orders', 'Mixed', 'Status']],
       body: trajectoryRows,
       theme: 'grid',
       headStyles: {

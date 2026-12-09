@@ -1,0 +1,22 @@
+{
+  "name": "@medipick/shared",
+  "version": "1.0.0",
+  "description": "MediPick shared contracts, API client core, realtime and polling helpers (plain TypeScript, web + React Native)",
+  "private": true,
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "react-native": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contracts": "./src/contracts/types.ts",
+    "./api": "./src/api/index.ts",
+    "./realtime": "./src/realtime/index.ts",
+    "./polling": "./src/polling.ts",
+    "./visibility": "./src/visibility.ts",
+    "./utils": "./src/utils/index.ts"
+  },
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}

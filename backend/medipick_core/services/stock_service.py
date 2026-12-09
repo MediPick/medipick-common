@@ -14,8 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from medipick_core.utils.timeutil import LOCAL_TZ, utcnow
 from medipick_core.models.inventory_item import InventoryItem
+from medipick_core.models.medicine import Medicine
+from medipick_core.models.notification import NotificationType
 from medipick_core.models.order import OrderItem
 from medipick_core.models.pharmacy_ext import InventoryItemMeta
+from medipick_core.services.notification_service import notification_service
 
 
 class StockService:
@@ -61,6 +64,29 @@ class StockService:
 
         inventory.stock_quantity -= item.quantity
         item.inventory_item_id = inventory.id
+        try:
+            threshold = (await db.execute(
+                select(InventoryItemMeta.min_alert_threshold).where(
+                    InventoryItemMeta.inventory_item_id == inventory.id
+                )
+            )).scalar_one_or_none() or 20
+            if inventory.stock_quantity <= threshold:
+                med_name = (await db.execute(
+                    select(Medicine.name).where(Medicine.id == item.medicine_id)
+                )).scalar_one_or_none() or item.medicine_name
+                await notification_service.notify_pharmacy_staff(
+                    db,
+                    pharmacy_id,
+                    NotificationType.LOW_STOCK_ALERT,
+                    f"Low stock: {med_name}" if inventory.stock_quantity > 0 else f"Out of stock: {med_name}",
+                    (
+                        f"{med_name} hit 0 units after order allocation and is paused from ordering."
+                        if inventory.stock_quantity == 0
+                        else f"{med_name} has {inventory.stock_quantity} units left (threshold: {threshold})."
+                    ),
+                )
+        except SQLAlchemyError:
+            pass
         return True
 
     async def release(

@@ -5,7 +5,6 @@ Manages all PostgreSQL tables for both Customer and Pharmacy backends.
 from __future__ import annotations
 
 import asyncio
-import os
 from logging.config import fileConfig
 
 from alembic import context
@@ -13,11 +12,12 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from medipick_core.database import Base, DEFAULT_DATABASE_URL
+from medipick_core.config import get_core_settings
+from medipick_core.database import Base
 import medipick_core.models  # noqa: F401 — registers every ORM model with Base.metadata
 
 config = context.config
-db_url = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+db_url = get_core_settings().DATABASE_URL  # env var DATABASE_URL or .env
 config.set_main_option("sqlalchemy.url", db_url)
 
 if config.config_file_name is not None:
@@ -53,7 +53,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+    configuration["sqlalchemy.url"] = db_url
     connectable = async_engine_from_config(
         configuration,
         prefix="sqlalchemy.",

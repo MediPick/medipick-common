@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
-import os
+from medipick_core.config import get_core_settings
 import secrets
 import uuid
 
@@ -19,7 +19,6 @@ from medipick_core.models.customer import Customer
 from medipick_core.models.notification import NotificationType
 from medipick_core.models.order import Order, OrderState, PaymentMethod
 from medipick_core.models.payment import PaymentStatus, PaymentTransaction
-from medipick_core.models.quote import Quote, QuoteStatus
 from medipick_core.schemas.payment import WebhookEvent
 from medipick_core.services.notification_service import notification_service
 
@@ -46,7 +45,7 @@ class MockPaymentGateway:
 
 
 def _build_gateway():
-    gw = os.getenv("PAYMENT_GATEWAY", "mock")
+    gw = get_core_settings().PAYMENT_GATEWAY
     if gw == "mock":
         return MockPaymentGateway()
     raise RuntimeError(f"Unknown PAYMENT_GATEWAY '{gw}'")
@@ -58,7 +57,16 @@ class PaymentService:
         self.gateway = _build_gateway()
 
     def verify_webhook_signature(self, raw_body: bytes, signature_header: str | None) -> None:
-        secret = os.getenv("PAYMENT_WEBHOOK_SECRET", "dev-webhook-secret")
+        cfg = get_core_settings()
+        secret = cfg.webhook_secret
+        if not secret or secret in ("dev-webhook-secret", "whsec_dev_mock_stripe_webhook_secret"):
+            if cfg.is_production_like:
+                raise MediPickException(
+                    "SECURITY_CONFIGURATION_ERROR",
+                    500,
+                    "STRIPE_WEBHOOK_SECRET (or PAYMENT_WEBHOOK_SECRET) must be securely configured with a secret in production.",
+                )
+            secret = secret or "dev-webhook-secret"
         if not signature_header or not signature_header.startswith("sha256="):
             raise MediPickException("INVALID_SIGNATURE", 401, "Missing or malformed X-MediPick-Signature.")
         provided = signature_header.removeprefix("sha256=")
@@ -137,6 +145,14 @@ class PaymentService:
                     f"Payment of LKR {txn.amount:.2f} for order {order.order_number} was received.",
                     order_id=order.id,
                 )
+                await notification_service.notify_pharmacy_staff(
+                    db,
+                    order.pharmacy_id,
+                    NotificationType.PAYMENT_CONFIRMED,
+                    f"Online payment received: {order.order_number}",
+                    f"Stripe confirmed LKR {txn.amount:.2f} for order {order.order_number}.",
+                    order_id=order.id,
+                )
         elif event.type == "payment_intent.payment_failed":
             txn.status = PaymentStatus.FAILED
             txn.error_code = event.data.get("errorCode")
@@ -158,31 +174,64 @@ class PaymentService:
 
         await db.flush()
 
-    async def refund_order(self, db: AsyncSession, order: Order) -> None:
-        result = await db.execute(
-            select(PaymentTransaction).where(
-                PaymentTransaction.order_id == order.id,
-                PaymentTransaction.status == PaymentStatus.SUCCEEDED,
+    @staticmethod
+    def ensure_online_enabled() -> None:
+        """Online payment is built but switched off (Pay at Counter only) until it is finished."""
+        if not get_core_settings().ONLINE_PAYMENTS_ENABLED:
+            raise MediPickException(
+                "PAYMENT_METHOD_UNAVAILABLE", 400,
+                "Online payment isn't available yet. Please choose Pay at Counter.",
             )
-        )
-        txn = result.scalar_one_or_none()
-        if txn is None:
-            return
 
-        self.gateway.refund(txn.gateway_intent_id, float(txn.amount))
-        txn.status = PaymentStatus.REFUNDED
-        order.refund_status = "REFUNDED"
-        order.refund_amount = float(txn.amount)
+    async def refund_order(
+        self, db: AsyncSession, order: Order, amount: float | None = None, *, notify: bool = True
+    ) -> float:
+        """Refund up to the remaining paid amount. Returns the amount refunded now (0 if nothing).
+
+        * ONLINE: refunds through the gateway when a succeeded transaction exists.
+        * PAY_AT_COUNTER (cash): no gateway — the refund is recorded and paid at the counter.
+        Idempotent: a fully refunded order returns 0. `notify=False` lets the caller fold the
+        refund into its own customer message (one notification per event).
+        """
+        if not order.is_paid:
+            return 0.0
+        total = round(float(order.total_amount or 0), 2)
+        already = round(float(order.refund_amount or 0), 2)
+        remaining = round(total - already, 2)
+        if remaining <= 0:
+            return 0.0
+        refund_now = remaining if amount is None else round(min(float(amount), remaining), 2)
+        if refund_now <= 0:
+            return 0.0
+
+        if order.payment_method == PaymentMethod.ONLINE:
+            txn = (await db.execute(
+                select(PaymentTransaction).where(
+                    PaymentTransaction.order_id == order.id,
+                    PaymentTransaction.status == PaymentStatus.SUCCEEDED,
+                )
+            )).scalar_one_or_none()
+            if txn is not None:
+                self.gateway.refund(txn.gateway_intent_id, refund_now)
+                if already + refund_now >= float(txn.amount) - 0.005:
+                    txn.status = PaymentStatus.REFUNDED
+
+        new_total = round(already + refund_now, 2)
+        order.refund_amount = new_total
+        order.refund_status = "REFUNDED" if new_total >= total - 0.005 else "PARTIAL"
         await db.flush()
 
-        await notification_service.notify_customer(
-            db,
-            order.customer_id,
-            NotificationType.ORDER_STATUS_CHANGED,
-            "Refund issued",
-            f"LKR {txn.amount:.2f} for order {order.order_number} was refunded to your card.",
-            order_id=order.id,
-        )
+        if notify:
+            where = "to your card" if order.payment_method == PaymentMethod.ONLINE else "at the pharmacy counter"
+            await notification_service.notify_customer(
+                db,
+                order.customer_id,
+                NotificationType.ORDER_STATUS_CHANGED,
+                "Refund issued",
+                f"A refund of LKR {refund_now:,.2f} for order {order.order_number} was issued {where}.",
+                order_id=order.id,
+            )
+        return refund_now
 
     async def _load_order_for_payment(
         self, db: AsyncSession, order_id: uuid.UUID, customer_user_id: uuid.UUID
