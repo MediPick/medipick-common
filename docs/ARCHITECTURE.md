@@ -147,13 +147,67 @@ flowchart LR
    * Only staff members with active, verified **SLMC registration numbers** (`Owner / Chief Pharmacist`, `Designated Manager / Pharmacist`, `Staff Pharmacist`) hold permission to review prescriptions and send price quotes (`canReviewRx`, `canApproveQuotes`).
 4. **Physical Pickup PIN Custody**:
    * Releasing prescription orders at the dispensary counter requires validating the customer's secret 6-digit **Pickup PIN**, preventing misdispensing and fraud.
+5. **Internal UUID vs. Public Order Reference (`MP-XXXXXXXXXX`)**:
+   * All database foreign keys and REST API routes use `orders.id` (UUID v4).
+   * Customer-facing order references use `orders.order_number` generated centrally by `medipick_core.utils.order_number.allocate_order_number()` in **`MP-XXXXXXXXXX`** format (`MP-` + 10 cryptographically random Crockford Base32 characters excluding `I, L, O, U`, backed by a `UNIQUE` DB constraint and collision-retry loop), displayed consistently across Customer App, Pharmacy Portal, and future Admin Portal.
 
 
 ---
 
-## Customer Governance, Async Support & Platform Announcements (`0005_customer_governance_and_support`)
+## 5. `medipick-common` Single-Source-of-Truth Package Layout
 
-- **Shared Tables Added in `medipick-common`**: `customer_support_tickets`, `customer_support_messages`, `pharmacy_support_messages`, `privacy_requests`, `content_reports`, and `platform_announcements`.
+`medipick-common` is structured as three clean packages so Backend APIs, Mobile (React Native / Expo), Pharmacy Web (Next.js), and the future Admin Portal never duplicate domain logic, types, or UI primitives:
+
+| Package / Directory | Package Name | Consumers | Contents |
+| :--- | :--- | :--- | :--- |
+| `backend/` | `medipick_core` (Python 3.11) | `medipick-customer-backend`, `medipick-pharmacy-backend`, `medipick-migrate` | SQLAlchemy 2.0 async models, Alembic migrations (`0001_baseline`–`0005_customer_governance`), `OrderFSM`, `NotificationService`, `ChatService`, `PaymentService`, `realtime.py` (Socket.IO), `pagination.py`, `middleware/` (rate-limit & request-size), RBAC, storage abstraction |
+| `shared/` | `@medipick/shared` (Platform-agnostic TS) | `medipick-customer-ui`, `medipick-pharmacy-ui`, future Admin Web | Canonical TypeScript DTO contracts (`contracts/types.ts`), `createPoller` & `POLL_INTERVALS`, `visibility.ts`, Socket.IO chat client (`realtime/chatSocket.ts`), shared API client, Sri Lankan phone/currency/date formatters |
+| `frontend/` | `@medipick/ui` (Web React / Next.js) | `medipick-pharmacy-ui`, future Admin Web | `NotificationBellPopover` (with persistent `Notices` tab), shared `ChatThread` & `ConversationList`, `CustomSelect`, design tokens, modals, badges |
+| `contracts/` & `scripts/` | OpenAPI Specs | All clients & QA | `openapi.customer.json` (146 paths), `openapi.pharmacy.json` (68 paths), generated via `scripts/generate_openapi.py` |
+
+---
+
+## 6. Database Schema & Alembic Migration Chain
+
+All schema changes run through the single `medipick-migrate` container using `medipick-common/backend/alembic/versions/`:
+
+| Revision | Migration File | Scope |
+| :--- | :--- | :--- |
+| `0001_baseline` | `0001_baseline.py` | Unified baseline schema (users, customers, pharmacies, staff, licenses, medicines, inventory, orders, quotes, prescriptions, issues, ratings, messages, notifications, payments, audit logs) |
+| `0002_notification_branch` | `0002_notification_branch.py` | Multi-branch `pharmacy_id` scoping on notifications |
+| `0003_pharmacy_bank_branch_code` | `0003_pharmacy_bank_branch_code.py` | Sri Lankan bank branch code & settlement security hold metadata (`bank_hold_until`, `bank_change_count`, bank proof keys) |
+| `0004_medicine_category_image` | `0004_medicine_category_image.py` | Category image support and `demand_signals` table |
+| `0005_customer_governance` | `0005_customer_governance_and_support.py` | `customer_support_tickets`, `customer_support_messages`, `pharmacy_support_messages`, `privacy_requests`, `content_reports`, `platform_announcements`; extends `users`, `customers`, `prescriptions`, `order_ratings`, `issues`, `notifications`, `pharmacies`, and `pharmacy_compliance_documents` |
+
+---
+
+## 7. Notification System & Adaptive Visibility-Aware Polling
+
+MediPick intentionally uses **adaptive HTTP polling** (`@medipick/shared/src/polling.ts`) for notifications, order queues, and operational tables (avoiding the operational cost of a dedicated broker/Redis fan-out cluster) while reserving **Socket.IO** for live order chat:
+
+- **Shared `createPoller` Engine**: Automatically pauses timers when the browser tab or mobile app is backgrounded (`visibility.ts` / `appVisibility.ts`), fires an immediate sync on window focus / foreground return, guarantees **no overlapping in-flight requests**, and surfaces an `offline` reconnecting indicator when a poll fails.
+- **Canonical `POLL_INTERVALS` (`@medipick/shared/src/polling.ts`)**:
+  - Pharmacy Notification Bell: **`5s`** active / **`15s`** idle (idle after **`60s`** without input)
+  - Customer Notification Bell: **`15s`**
+  - Customer Orders (list/detail): **`5s`** when active order in flight / **`15s`** idle
+  - Pharmacy Ready-for-Pickup Board: **`10s`**
+  - Chat Inbox Fallback Refresh: **`4s`** (Customer visible page) / **`20s`** (Pharmacy)
+- **Notification Persistence & Deep Linking**: Created centrally via `medipick_core/services/notification_service.py` with `target_type` (`ORDER`, `ISSUE`, `SUPPORT_TICKET`, `PRIVACY_REQUEST`, `REVIEW`, `CHAT`, `ACCOUNT`) and `target_id`.
+- **Platform Announcements**: Stored in `platform_announcements` (`audience`: `ALL`, `CUSTOMER`, `PHARMACY`) and fetched via `GET /notifications/announcements` on both backends. Displayed as cool-teal cards inside the Customer Notifications feed and as a dismissible header strip + persistent **Notices** tab in the Pharmacy `NotificationBellPopover`.
+
+---
+
+## 8. Real-Time Order Chat Architecture
+
+- **Transport**: Bidirectional **Socket.IO** server mounted in `medipick_core/realtime.py` with shared client helper `@medipick/shared/src/realtime/chatSocket.ts`.
+- **Events & History**: Real-time `new_message` and `messages_read` socket events keep both Customer and Pharmacist synchronized with read receipts. REST history (`GET /orders/{orderId}/messages`) returns oldest-first messages capped at `CHAT_HISTORY_MAX = 500`.
+- **Attachments**: Photos upload via presigned URLs (`GET /prescriptions/upload-url` / `PUT` blob) with 10 MB size enforcement and render inline in both Customer `PharmacyChatScreen` and Pharmacy `ChatThread` (`@medipick/ui`).
+- **Moderation & Safety**: Order-scoped communication only; customers can report individual messages (`CHAT_MESSAGE`) or entire conversations (`CHAT_CONVERSATION`) via `POST /chat/conversations/{orderId}/report`, persisted in `content_reports`.
+
+---
+
+## 9. Customer Governance, Async Support & Demo Seeding (`0005_customer_governance`)
+
+- **Shared Tables Added**: `customer_support_tickets`, `customer_support_messages`, `pharmacy_support_messages`, `privacy_requests`, `content_reports`, and `platform_announcements`.
 - **Extended Shared Tables**: `users` (`account_status`, `status_reason`, `deactivated_at`), `customers` (`restriction_reason`), `prescriptions` (`purged_at`), `order_ratings` (`updated_at`), `issues` (`RESOLUTION_PROPOSED`, `CUSTOMER_DECLINED`, `ESCALATED`, customer response & escalation fields, chronological `events`), `notifications` (`target_type`, `target_id`, new `NotificationType` values), `pharmacies` (`deactivated_at`, `deactivation_reason`, `closure_requested_at`), and `pharmacy_compliance_documents` (`license_number`, `expiry_date`).
-- **Canonical OpenAPI**: Regenerated via `medipick-common/scripts/generate_openapi.py` (`146` customer paths, `68` pharmacy paths).
-- **Repeatable Demo Seeding**: `medipick-customer-backend/seed_demo_customer.py` (development-only, idempotent deterministic UUIDs for customer `+94779236973` / Peris and `Healthguard Pharmacy - Nugegoda`).
+- **Repeatable Dev/Staging Seed**: `medipick-customer-backend/seed_demo_customer.py` (refuses to run in production; idempotent deterministic UUIDs + `is_demo = true` flag for customer `+94779236973` / Peris and `Healthguard Pharmacy - Nugegoda`).
