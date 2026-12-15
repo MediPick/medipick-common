@@ -45,7 +45,11 @@ class CoreSettings(BaseSettings):
     # ── Order lifecycle (statutory / business rules) ──────────────────────────
     PICKUP_WINDOW_HOURS: int = 48
     PICKUP_EXTENSION_HOURS: int = 24
-    LOCKOUT_HOURS: int = 1
+    STRIKE_LIMIT: int = 3
+    LOCKOUT_HOURS: int = 2
+    LOCKOUT_ESCALATED_HOURS: int = 24
+    STRIKE_ROLLING_WINDOW_DAYS: int = 30
+    STRIKE_RECOVERY_PICKUPS: int = 3
 
     # ── Storage ───────────────────────────────────────────────────────────────
     PUBLIC_BASE_URL: str = "http://localhost:8000"
