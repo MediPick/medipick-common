@@ -62,6 +62,13 @@ class Pharmacy(Base):
     # ── Storefront presentation ───────────────────────────────────────────────
     image: Mapped[str | None] = mapped_column(Text, nullable=True, comment="CDN URL.")
     is_open: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    intake_status: Mapped[str] = mapped_column(
+        String(20), default="OPEN", server_default="OPEN", nullable=False,
+    )
+    intake_status_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    busy_delay_minutes: Mapped[int] = mapped_column(
+        Integer, default=30, server_default="30", nullable=False,
+    )
     estimated_response_time: Mapped[str] = mapped_column(
         String(50), default="5 - 15 mins", nullable=False
     )

@@ -141,11 +141,31 @@ class OrderFSM:
             )
         now = utcnow()
 
+        ready_while_closed_next_open: str | None = None
         if new_state == OrderState.READY_FOR_PICKUP:
+            from medipick_core.models.pharmacy_ext import RoPharmacySettings
+            from medipick_core.services.business_hours import add_business_minutes, schedule_status
+
             pickup_hours = get_core_settings().PICKUP_WINDOW_HOURS
+            cfg = (await db.execute(
+                select(RoPharmacySettings).where(RoPharmacySettings.pharmacy_id == order.pharmacy_id)
+            )).scalar_one_or_none()
+            wh = cfg.weekly_hours if cfg else None
+            hols = cfg.holidays if cfg else None
+            sched = schedule_status(now, weekly_hours=wh, holidays=hols)
+            if not sched["is_within_hours"]:
+                ready_while_closed_next_open = sched["next_open_label"] or "next opening"
             order.pickup_code = generate_otp()
             order.pickup_code_verified = False
-            order.pickup_deadline = now + timedelta(hours=pickup_hours)
+            # Use open working hours (24 open hours ≈ 2 business days) so closed nights,
+            # Sundays, and branch holidays never eat into the customer's pickup window.
+            open_pickup_hours = min(int(pickup_hours), 24)
+            order.pickup_deadline = add_business_minutes(
+                now,
+                open_pickup_hours * 60,
+                weekly_hours=wh,
+                holidays=hols,
+            )
             order.pickup_extension_requested = False
             order.pickup_extension_status = None
             order.pickup_failed_attempts = 0
@@ -184,7 +204,14 @@ class OrderFSM:
         if notify and new_state in _NOTIFICATIONS:
             ntype, title, body = _NOTIFICATIONS[new_state]
             pharmacy_name = order.pharmacy.name if hasattr(order, "pharmacy") and order.pharmacy else "Pharmacy"
-            text = body.format(no=order.order_number, pharmacy=pharmacy_name)
+            if new_state == OrderState.READY_FOR_PICKUP and ready_while_closed_next_open:
+                title = "Packed & ready when pharmacy opens"
+                text = (
+                    f"Order {order.order_number} is packed at {pharmacy_name} and will be ready for pickup "
+                    f"when they open ({ready_while_closed_next_open}). Your pickup window starts at opening."
+                )
+            else:
+                text = body.format(no=order.order_number, pharmacy=pharmacy_name)
             if new_state == OrderState.CANCELLED and reason:
                 text = f"{text} Reason: {reason}"
             if new_state == OrderState.CANCELLED and refunded_now > 0:

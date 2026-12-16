@@ -115,6 +115,8 @@ class Order(Base):
     # ── SLA deadlines ─────────────────────────────────────────────────────────
     sla_pharmacy_review_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     sla_customer_confirm_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    sla_buffer_minutes: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    is_after_hours: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
 
     idempotency_key: Mapped[str | None] = mapped_column(String(100), nullable=True)
 
