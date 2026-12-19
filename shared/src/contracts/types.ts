@@ -357,10 +357,14 @@ export interface StatsDto {
   payoutAmount: number;
   payoutDate: string;
   categories: { name: string; percent: number; amount: number }[];
+  prevCategories?: { name: string; percent: number; amount: number }[];
+  lastYearCategories?: { name: string; percent: number; amount: number }[];
   points: {
     label: string;
     fullLabel: string;
     value: number;
+    prevValue?: number;
+    lastYearValue?: number;
     rxValue?: number;
     otcValue?: number;
     mixedOrdersCount?: number;
@@ -369,6 +373,8 @@ export interface StatsDto {
   rxRevenue: number;
   otcRevenue: number;
   drugClassBreakdown?: DrugClassBreakdownDto;
+  prevDrugClassBreakdown?: DrugClassBreakdownDto;
+  lastYearDrugClassBreakdown?: DrugClassBreakdownDto;
   activePromotionsCount?: number;
   totalRedemptionsCount?: number;
 }

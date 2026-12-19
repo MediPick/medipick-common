@@ -55,7 +55,8 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   const [mounted, setMounted] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [popoverCoords, setPopoverCoords] = useState<{
-    top: number;
+    top?: number;
+    bottom?: number;
     left: number;
     width: number;
     maxHeight: number;
@@ -83,34 +84,28 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const approxMenuHeight = getApproxMenuHeight(options.length, searchable);
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const showAbove = dropUp || (!forceDropDown && spaceBelow < approxMenuHeight && rect.top > approxMenuHeight);
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
 
-    const top = showAbove
-      ? Math.max(8, rect.top - approxMenuHeight - 6)
-      : forceDropDown
-        ? rect.bottom + 6
-        : Math.min(window.innerHeight - approxMenuHeight - 8, rect.bottom + 6);
-    const maxHeight = Math.max(0, Math.min(approxMenuHeight, window.innerHeight - top - 8));
+    const maxHeight = Math.max(120, Math.min(approxMenuHeight, Math.max(spaceBelow - 6, 160)));
 
-    const minWidth = Math.max(rect.width, 220);
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - minWidth - 8));
+    const targetMinWidth = size === 'sm' ? Math.max(rect.width, 156) : Math.max(rect.width, 220);
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - targetMinWidth - 8));
 
     setPopoverCoords({
-      top,
+      top: rect.bottom + 6,
       left,
       width: rect.width,
       maxHeight,
     });
-  }, [dropUp, forceDropDown, options.length, searchable]);
+  }, [options.length, searchable, size]);
 
   const toggleDropdown = () => {
     if (disabled) return;
     if (!isOpen) {
-      if (forceDropDown && containerRef.current) {
+      if (containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
         const approxMenuHeight = getApproxMenuHeight(options.length, searchable);
-        if (window.innerHeight - rect.bottom < approxMenuHeight) {
+        if (window.innerHeight - rect.bottom < approxMenuHeight + 16) {
           containerRef.current.scrollIntoView({ block: 'center', behavior: 'smooth' });
         }
       }
@@ -152,7 +147,15 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   }, [isOpen, calculatePosition]);
 
   useEffect(() => {
-    if (!isOpen) setSearchQuery('');
+    if (!isOpen) {
+      setSearchQuery('');
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      const el = popoverRef.current?.querySelector<HTMLElement>('[data-selected="true"]');
+      el?.scrollIntoView({ block: 'center' });
+    });
+    return () => cancelAnimationFrame(raf);
   }, [isOpen]);
 
   const handleSelect = (val: string) => {
@@ -215,12 +218,15 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
           ref={popoverRef}
           style={{
             position: 'fixed',
-            top: popoverCoords.top,
+            ...(popoverCoords.top !== undefined ? { top: popoverCoords.top } : {}),
+            ...(popoverCoords.bottom !== undefined ? { bottom: popoverCoords.bottom } : {}),
             left: popoverCoords.left,
-            width: popoverCoords.width,
-            minWidth: 220,
+            minWidth: isCompact ? Math.max(popoverCoords.width, 156) : Math.max(popoverCoords.width, 250),
+            maxWidth: 'min(92vw, 380px)',
             maxHeight: popoverCoords.maxHeight,
-            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            overflow: 'hidden',
             zIndex: 99999,
             borderColor: 'var(--border-subtle)',
             backdropFilter: 'blur(16px)',
@@ -228,7 +234,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
           className="rounded-2xl shadow-2xl border bg-white dark:bg-slate-900 animate-fade-in select-none"
         >
           {searchable && (
-            <label className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-800">
+            <label className="flex items-center gap-2 px-3 py-2 border-b border-slate-100 dark:border-slate-800 shrink-0">
               <Search size={14} className="shrink-0 text-slate-400" />
               <input
                 autoFocus
@@ -246,7 +252,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
               {options.length === 0 ? 'No options available' : 'No matching options'}
             </div>
           ) : (
-            <div role="listbox" className="p-1.5 max-h-64 overflow-y-auto">
+            <div role="listbox" className="p-1.5 flex-1 min-h-0 overflow-y-auto">
             {visibleOptions.map((opt) => {
               const isSelected = opt.value === value;
               return (
@@ -255,8 +261,9 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                   type="button"
                   role="option"
                   aria-selected={isSelected}
+                  data-selected={isSelected ? 'true' : undefined}
                   onClick={() => handleSelect(opt.value)}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left text-xs transition-all cursor-pointer my-0.5 ${
+                  className={`w-full flex items-center justify-between px-3 ${isCompact ? 'py-1.5' : 'py-2.5'} rounded-xl text-left text-xs transition-all cursor-pointer my-0.5 ${
                     isSelected
                       ? 'bg-teal-50 dark:bg-teal-950/60 text-teal-800 dark:text-teal-200 font-bold'
                       : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-medium'
@@ -264,10 +271,10 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     {opt.icon && <span className="shrink-0">{opt.icon}</span>}
-                    <div className="truncate">
-                      <span className="block truncate">{opt.label}</span>
+                    <div className="min-w-0">
+                      <span className="block leading-snug">{opt.label}</span>
                       {opt.description && (
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 block truncate font-normal mt-0.5">
+                        <span className="text-[10px] text-slate-400 dark:text-slate-500 block leading-snug font-normal mt-0.5">
                           {opt.description}
                         </span>
                       )}

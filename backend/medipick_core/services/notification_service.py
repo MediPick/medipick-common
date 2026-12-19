@@ -17,7 +17,7 @@ from typing import Iterable
 import uuid
 
 import httpx
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from medipick_core import rbac
@@ -405,6 +405,8 @@ class NotificationService:
         *,
         order_id: uuid.UUID | None = None,
         prescription_id: uuid.UUID | None = None,
+        target_type: str | None = None,
+        target_id: uuid.UUID | None = None,
     ) -> list[Notification]:
         """Fan out a governance/compliance alert to active PLATFORM_ADMIN accounts."""
         admin_ids = (await db.execute(
@@ -531,6 +533,23 @@ class NotificationService:
         )
         await db.flush()
         return result.rowcount
+
+    async def clear_read(
+        self,
+        db: AsyncSession,
+        user_id: uuid.UUID,
+        *,
+        allowed_types: Iterable[NotificationType] | None = None,
+        pharmacy_id: uuid.UUID | None = None,
+    ) -> int:
+        """Delete already-read notifications for this user (and branch/role scope)."""
+        conditions = self._base_conditions(
+            user_id, unread_only=False, allowed_types=allowed_types, pharmacy_id=pharmacy_id
+        )
+        conditions.append(Notification.is_read.is_(True))
+        result = await db.execute(delete(Notification).where(*conditions))
+        await db.flush()
+        return int(result.rowcount or 0)
 
     async def unread_count(
         self,
