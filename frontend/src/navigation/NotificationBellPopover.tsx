@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Package,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 
 export interface BellNotificationItem {
@@ -37,6 +38,7 @@ export interface NotificationBellPopoverProps<T extends BellNotificationItem = B
   announcements?: BellAnnouncementItem[];
   onRefresh?: () => void | Promise<void>;
   onMarkAllRead: () => void | Promise<void>;
+  onClearRead?: () => void | Promise<void>;
   onSelectNotification: (notification: T) => void;
   emptyHint?: string;
   /** The last poll failed: keep showing the last list and say it may be out of date. */
@@ -79,12 +81,15 @@ export function NotificationBellPopover<T extends BellNotificationItem>({
   announcements = [],
   onRefresh,
   onMarkAllRead,
+  onClearRead,
   onSelectNotification,
   emptyHint = 'New orders, stock updates, and alerts will appear here.',
   offline = false,
 }: NotificationBellPopoverProps<T>) {
   const [isOpen, setIsOpen] = useState(false);
   const [filter, setFilter] = useState<'all' | 'unread' | 'notices'>('all');
+  const [page, setPage] = useState(1);
+  const pageSize = 6;
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -101,6 +106,9 @@ export function NotificationBellPopover<T extends BellNotificationItem>({
   }, [isOpen]);
 
   const visibleNotifs = filter === 'unread' ? notifications.filter((n) => !n.read) : notifications;
+  const totalPages = Math.max(1, Math.ceil(visibleNotifs.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pagedNotifs = visibleNotifs.slice((safePage - 1) * pageSize, safePage * pageSize);
   const badgeText = unreadCount > 99 ? '99+' : String(unreadCount);
 
   return (
@@ -146,17 +154,30 @@ export function NotificationBellPopover<T extends BellNotificationItem>({
               <h3 className="font-heading font-black text-sm" style={{ color: 'var(--text-primary)' }}>
                 Notifications
               </h3>
-              {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void onMarkAllRead()}
-                  className="text-[11px] font-bold flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                  style={{ color: 'var(--brand-text)' }}
-                >
-                  <CheckCheck size={13} />
-                  <span>Mark all read</span>
-                </button>
-              )}
+              <div className="flex items-center gap-1">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void onMarkAllRead()}
+                    className="text-[11px] font-bold flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                    style={{ color: 'var(--brand-text)' }}
+                  >
+                    <CheckCheck size={13} />
+                    <span>Mark all read</span>
+                  </button>
+                )}
+                {onClearRead && notifications.some((n) => n.read) && (
+                  <button
+                    type="button"
+                    onClick={() => void onClearRead()}
+                    className="text-[11px] font-bold flex items-center gap-1 px-2 py-1 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer shrink-0 transition-colors"
+                    title="Clear already-read notifications"
+                  >
+                    <Trash2 size={12} />
+                    <span>Clear read</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {offline && (
@@ -179,7 +200,10 @@ export function NotificationBellPopover<T extends BellNotificationItem>({
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setFilter(tab)}
+                  onClick={() => {
+                    setFilter(tab);
+                    setPage(1);
+                  }}
                   className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
                     filter === tab
                       ? 'bg-[#1D6F72] text-white'
@@ -231,7 +255,7 @@ export function NotificationBellPopover<T extends BellNotificationItem>({
                   </p>
                 </div>
               ) : (
-                visibleNotifs.map((n) => (
+                pagedNotifs.map((n) => (
                   <button
                     key={n.id}
                     type="button"
@@ -269,6 +293,40 @@ export function NotificationBellPopover<T extends BellNotificationItem>({
                 ))
               )}
             </div>
+
+            {filter !== 'notices' && totalPages > 1 && (
+              <div
+                className="px-3.5 py-2 border-t flex items-center justify-between text-[11px]"
+                style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface-subtle)' }}
+              >
+                <span style={{ color: 'var(--text-muted)' }}>
+                  {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, visibleNotifs.length)} of {visibleNotifs.length}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="px-2 py-0.5 rounded-lg border font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
+                  >
+                    Prev
+                  </button>
+                  <span className="font-mono font-bold px-1" style={{ color: 'var(--text-primary)' }}>
+                    {safePage}/{totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-2 py-0.5 rounded-lg border font-bold disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    style={{ borderColor: 'var(--border-default)', color: 'var(--text-secondary)' }}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </>
       )}

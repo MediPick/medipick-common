@@ -66,22 +66,39 @@ class Customer(Base):
     )
     strike_limit: Mapped[int] = mapped_column(
         SmallInteger,
-        default=5,
+        default=3,
         nullable=False,
     )
     is_locked: Mapped[bool] = mapped_column(
         Boolean, default=False, nullable=False,
-        comment="True when no_show_count >= strike_limit.",
+        comment="True when no_show_count >= strike_limit (Tier 1/2/3 strike lock).",
     )
     locked_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
-        comment="Lock expires after LOCKOUT_HOURS. Null when not locked.",
+        comment="Lock expires after LOCKOUT_HOURS / LOCKOUT_ESCALATED_HOURS. Null when unlocked or suspended pending review.",
+    )
+    lockout_count_window: Mapped[int] = mapped_column(
+        SmallInteger,
+        default=0,
+        nullable=False,
+        comment="Number of strike lockouts triggered within the rolling 30-day window.",
+    )
+    lockout_window_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Start timestamp of the current 30-day rolling lockout window.",
+    )
+    consecutive_pickups: Mapped[int] = mapped_column(
+        SmallInteger,
+        default=0,
+        nullable=False,
+        comment="Consecutive completed pickups since last strike; removes 1 strike at STRIKE_RECOVERY_PICKUPS.",
     )
     restriction_reason: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
-        comment="Explanation displayed when account is restricted or strike-locked.",
+        comment="Explanation displayed when account is restricted, strike-locked, or suspended.",
     )
 
     # ── Notifications ─────────────────────────────────────────────────────────
